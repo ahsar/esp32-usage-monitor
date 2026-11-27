@@ -1,19 +1,22 @@
 # UI / navigation
 
-- Horizontal pages: **Weather ↔ Usage ↔ Trend ↔ Clock ↔ Notice ↔ Health**.
-- Weather has vertical cards: **Now → Forecast → Sun → Air → Moon → Moonrise**.
-- Both axes are **endless carousels**: dragging past the last page/card keeps
+- Horizontal pages: **Weather ↔ Usage ↔ Trend ↔ Clock ↔ Settings ↔ Notice ↔ Health**.
+- Weather has vertical cards: **Now → Forecast → Sun → Air → Moon → Moonrise**;
+  Trend has two vertical ranges: **5H ↔ 7D**.
+- Both axes are **endless carousels**: dragging past the last page/card/range keeps
   following the finger and brings in the far end (Health ↔ Weather, Moonrise ↔
-  Now), and releasing commits the wrap. There is no end-of-strip resistance and
-  no snapping back at the ends.
-- Drag follows the finger and snaps; tap advances; Key1 cycles. Dots: bottom row
-  = pages, right column = weather cards.
+  Now, 7D ↔ 5H), and releasing commits the wrap. There is no end-of-strip
+  resistance and no snapping back at the ends.
+- Drag follows the finger and snaps; tap advances the current vertical strip when
+  there is one, otherwise the page; Key1 follows the same rule. Dots: bottom row
+  = pages, right column = weather card or Trend range.
 - **A tap on the title bar is not a page turn**: it refreshes the visible page's
   data immediately (`forceRefreshVisible()` in `main.cpp`). The bar is where the
   Usage page already reports its data age, so cause and effect sit together, and
   the pager tap is swallowed so the page does not also advance. Rate-limited to
   one per 5 s, and it clears the job's backoff on purpose — a person asking for
-  fresh numbers has decided the screen is stale.
+  fresh numbers has decided the screen is stale. Settings and Notice have no
+  outbound fetch, so their title-bar tap is swallowed without starting a poll.
 - The two side keys (left = IO18, right = BOOT) mirror the horizontal swipe and
   **push the content the way the key sits**: left = content slides left / next
   page enters from the right, right = content slides right / previous page
@@ -228,28 +231,76 @@ One layout note and one rendering note:
 
 ## Trend page
 
-The Trend page (`src/ui/trend.cpp`) plots the rolling (5-hour) meter as cost:
-headline spend, `$/h` burn rate, time-to-limit, a cumulative curve and per-poll
-bars. It reads a ring (`src/usage_history.*`) that `serviceFetch()` appends to on
-each successful `FETCH_USAGE`. The pure math lives in `src/util/trend_util.h`
-(microcents → `$`, burn rate, ETA) and is host-tested. `UsageData` carries the
+The Trend page (`src/ui/trend.cpp`) has two vertical ranges, **5H** and **7D**.
+A tap or vertical swipe switches them; horizontal swipes and side keys still
+change pages. The range state is independent of the weather-card selection, so
+viewing 7D and then opening Weather does not move Weather off the card you left
+it on.
+
+### 5H — rolling detail
+
+The 5H view plots the rolling meter as cost: headline spend, `$/h` burn rate,
+time-to-limit, a cumulative curve and per-poll bars. It reads a ring
+(`src/usage_history.*`) that `serviceFetch()` appends to on each successful
+`FETCH_USAGE`. The pure math lives in `src/util/trend_util.h` (microcents → `$`,
+burn rate, ETA) and is host-tested. `UsageData` carries the
 `usedMicroCents` / `limitMicroCents` fields the console sends per meter.
 
-**The ring now survives a reboot.** It samples the rolling window, whose
-timestamps are boot-relative `millis()` — meaningless after a restart — so
-`src/trend_store.cpp` stores wall-clock epochs in `/trend.txt` and owns the
-translation: at boot `trendStoreRestore()` keeps only samples that could still
-belong to the current 5-hour window and rebases them onto this boot's timeline
-(`trendNowSec()`), and `trendPush()` writes on that same virtual clock so a new
-sample lands exactly one poll interval after the last restored one. Writes are
-coalesced (at most every 5 minutes) and also flushed into the power-off and OTA
-paths, because flash writes belong on the loop task. A missing/corrupt/unclocked
-file just means the page collects from scratch, which is what it always did.
-The line format is in `src/util/trend_store_util.h` and host-tested.
+The ring survives a reboot. Its timestamps are boot-relative `millis()`, so
+`src/trend_store.cpp` stores wall-clock epochs in `/trend.txt`, prunes to the
+current 5-hour window at boot and rebases onto the new boot's timeline
+(`trendNowSec()`). Writes are coalesced to five minutes and flushed on power-off
+and OTA. The line format is in `src/util/trend_store_util.h` and host-tested.
+
+### 7D — observed daily spend
+
+The 7D view shows seven local-calendar-day bars, today highlighted, the observed
+total, daily average and `n/7 obs` observed-day count. It is derived from the
+**weekly** cumulative meter rather than the 5-hour ring: each successful usage
+poll adds the positive weekly delta to its local day; a drop is a weekly reset
+and the new value is that interval's spend. A reset also marks the day incomplete,
+because the old week's final interval between polls is no longer observable. Any
+interval crossing local midnight marks both days partial — even a normal
+few-minute poll — because its exact split is unknowable.
+
+`src/usage_day.*` owns the pure, host-tested aggregation. A day with no observed
+interval is drawn as an empty slot, not `$0`; a polling gap over 15 minutes marks
+the day orange/incomplete. The first sample after boot or file loss is only a
+baseline, so the device never invents spend from before it started observing.
+`usageDayAdvance()` rolls the window from the clock once per second, so midnight
+still moves even when usage polls fail. Seven small aggregates are stored in
+`/usage-day.txt` through an atomic temp-file rename,
+coalesced to five minutes and flushed on the same shutdown/OTA paths as 5H.
+Changing `tz_offset_min` clears the week because local-midnight buckets from two
+offsets are not comparable.
+
+## Settings page
+
+The Settings page sits between Clock and Notice. It exposes the four controls
+that are safe to apply live and persist without touching `config.json`:
+
+| Row | Touch |
+|---|---|
+| Brightness 1–4 | left half `-`, right half `+` |
+| Chime on/off | tap toggles |
+| Volume 0–5 | left half `-`, right half `+` |
+| Edge chime on/off | tap toggles (retained while main chime is off) |
+
+A row press is remembered and applied only when release is classified as a tap;
+the pager swallow prevents that tap from also turning the page. A drag starting
+on a row clears the pending setting and reaches the pager normally, so it never
+writes flash. The first tap on a dimmed panel only wakes it and never changes a
+value.
+
+The page calls the same `settingsFromQuery()` → `applyDeviceSettings()` path as
+the signed PC tool: validate, save `/settings.json`, re-derive `s_cfg` from
+`s_cfgBase`, apply live, and republish the partial override set to the status
+channel. A failed flash write shows `SAVE FAILED` for three seconds. The title
+bar does not start a fetch.
 
 ## Notice page
 
-The second-to-last page, between Clock and Health, and usually empty:
+The second-to-last page, between Settings and Health, and usually empty:
 
 ```
         MEETING            ← kind, upper-cased (dim)

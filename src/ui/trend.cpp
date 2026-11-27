@@ -1,10 +1,12 @@
-// Trend page: rolling-window spend, its rate, and two recent-history plots
-// (cumulative spend, and the per-poll increment) built from usage_history.
+// Trend page: 5H rolling-window detail plus a seven-day daily-spend view.
+// Vertical tap/swipe switches range; horizontal navigation stays with the pager.
 #include "ui/ui_internal.h"
 #include "usage_display.h"
 #include "ui/theme.h"
 #include "usage_history.h"
+#include "usage_day.h"
 #include "util/trend_util.h"
+#include "util/usage_day_util.h"
 #include <cstdio>
 
 using namespace ui_theme;
@@ -84,35 +86,103 @@ void drawBars(int n) {
     spr.fillRect(X(SAFE_L + (i - start) * bw), Y(BAR_BOT - bh),
                  bw > 1 ? bw - 1 : 1, bh, COL_ORANGE);
   }
-  // A reset between the last two polls breaks the accumulation; mark it.
   if (trendLastWasReset()) {
     textRight(F_SMALL, COL_YELLOW, SAFE_R, RATE_LABEL_Y, "reset");
   }
 }
 
+void drawWeek() {
+  const UsageWeek& week = usageDayWeek();
+  textAt(F_SMALL, COL_MUTED, SAFE_L, CURVE_LABEL_Y, "daily spend");
+
+  uint64_t total = 0, maxSpend = 0;
+  int known = 0;
+  for (int i = 0; i < USAGE_DAY_COUNT; i++) {
+    const UsageDay& day = week.days[i];
+    if (!day.observed) continue;
+    known++;
+    total += day.usedMicroCents;
+    if (day.usedMicroCents > maxSpend) maxSpend = day.usedMicroCents;
+  }
+  if (!known) {
+    textCenter(F_SMALL, COL_MUTED, HW_W / 2, CURVE_TOP + 24, "collecting...");
+    return;
+  }
+  if (maxSpend == 0) maxSpend = 1;
+
+  const int top = 108, bottom = 174, height = bottom - top;
+  const int slot = SAFE_W / USAGE_DAY_COUNT;
+  const int barW = slot > 10 ? slot - 8 : slot;
+  static const char* WEEKDAY = "SMTWTFS";
+  for (int i = 0; i < USAGE_DAY_COUNT; i++) {
+    const UsageDay& day = week.days[i];
+    const int x = SAFE_L + i * slot + (slot - barW) / 2;
+    if (day.observed) {
+      int h = (int)(day.usedMicroCents * (uint64_t)height / maxSpend);
+      if (h == 0 && day.usedMicroCents) h = 1;
+      uint16_t color = day.gap ? COL_ORANGE
+                       : i == USAGE_DAY_COUNT - 1 ? COL_GREEN : COL_THINK;
+      if (h) spr.fillRect(X(x), Y(bottom - h), barW, h, color);
+      else  spr.drawFastHLine(X(x), Y(bottom - 1), barW, COL_TRACK);
+    } else {
+      // No observation is not a zero-spend day: leave an explicit empty slot.
+      spr.drawRect(X(x), Y(bottom - 3), barW, 3, COL_MUTED);
+    }
+    int wd = usageWeekdayFromDayIndex(day.dayIndex);
+    char label[2] = { WEEKDAY[wd], '\0' };
+    textCenter(F_SMALL, i == USAGE_DAY_COUNT - 1 ? COL_TEXT : COL_MUTED,
+               x + barW / 2, 190, label);
+  }
+  spr.drawFastHLine(X(SAFE_L), Y(bottom + 1), SAFE_W, COL_TRACK);
+}
+
 }  // namespace
 
-void uiDrawTrend(const UsageData& data, int ox, int oy) {
+void uiDrawTrend(const UsageData& data, int range, int ox, int oy) {
   g_ox = ox; g_oy = oy;
   cardBg();
-  statusBar("Trend");
+  const bool week = range != 0;
+  statusBar2("Trend", week ? "7D" : "5H", COL_THINK);
+
+  char buf[32];
+  if (week) {
+    const UsageWeek& history = usageDayWeek();
+    uint64_t total = 0;
+    int known = 0;
+    for (int i = 0; i < USAGE_DAY_COUNT; i++) {
+      if (!history.days[i].observed) continue;
+      total += history.days[i].usedMicroCents;
+      known++;
+    }
+    if (known) trend::formatUsd(buf, sizeof(buf), total);
+    else       snprintf(buf, sizeof(buf), "--");
+    textCenter(F_BIG, COL_TEXT, HW_W / 2, 64, buf);
+
+    if (known) {
+      char left[24], right[32], avg[24];
+      snprintf(left, sizeof(left), "%d/7 obs", known);
+      trend::formatUsd(avg, sizeof(avg), total / (uint64_t)known);
+      snprintf(right, sizeof(right), "avg %s", avg);
+      textAt(F_SMALL, COL_DIM, SAFE_L, 84, left);
+      textRight(F_SMALL, COL_MUTED, SAFE_R, 84, right);
+    } else {
+      textCenter(F_BODY, COL_MUTED, HW_W / 2, 84, "no data yet");
+    }
+    spr.drawFastHLine(X(SAFE_L), Y(88), SAFE_W, COL_LINE);
+    drawWeek();
+    return;
+  }
 
   const int n = trendCount();
   const bool haveCost = data.valid &&
                         (data.rollingUsedMicroCents || data.rollingLimitMicroCents);
 
-  char buf[32];
   if (haveCost) trend::formatUsd(buf, sizeof(buf), data.rollingUsedMicroCents);
   else          snprintf(buf, sizeof(buf), "--");
   textCenter(F_BIG, COL_TEXT, HW_W / 2, 64, buf);
 
-  // Rate + ETA come from the retained window, not a single poll, so one slow
-  // interval doesn't produce a wild number.
   if (haveCost) {
-    // The rate over the whole retained window (usage_history owns the rule, so
-    // the Usage page's pace verdict cannot disagree with this line).
     uint64_t burn = trendBurnPerHour();
-
     char rate[24];
     trend::formatBurn(rate, sizeof(rate), burn);
     textAt(F_SMALL, COL_DIM, SAFE_L, 84, rate);
@@ -128,7 +198,6 @@ void uiDrawTrend(const UsageData& data, int ox, int oy) {
   }
 
   spr.drawFastHLine(X(SAFE_L), Y(88), SAFE_W, COL_LINE);
-
   drawCurve(n);
   drawBars(n);
 }

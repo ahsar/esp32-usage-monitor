@@ -23,8 +23,38 @@ struct UsageData {
   uint64_t rollingLimitMicroCents;
   uint64_t weeklyUsedMicroCents;
   uint64_t weeklyLimitMicroCents;
+  bool     weeklyPresent;     // meter object existed, even with a zero limit
   uint64_t monthlyUsedMicroCents;
   uint64_t monthlyLimitMicroCents;
+};
+
+// One local day in the seven-day usage view. `dayIndex` is the local calendar
+// day counted from the Unix epoch; samples == 0 means the device has no
+// observation for that day (offline, not zero spend). `gap` means the day
+// contains a long observation gap, so its total is useful but not complete.
+struct UsageDay {
+  uint32_t dayIndex;
+  uint64_t usedMicroCents;
+  uint16_t samples;
+  bool     observed;          // at least one post-baseline interval was observed
+  bool     gap;               // total is partial (offline/reset/midnight split)
+};
+
+struct UsageWeek {
+  bool     valid;
+  uint32_t today;          // local day index of the newest bucket
+  UsageDay days[7];        // oldest -> today; missing days stay explicit
+};
+
+// Effective values shown by the on-device Settings page. This deliberately
+// carries no override bits: the page shows what is running now, regardless of
+// whether a value came from config.json or /settings.json.
+struct SettingsView {
+  int  brightness;
+  bool chime;
+  int  volume;
+  bool chimeEdges;
+  bool saveError;
 };
 
 // Current conditions, parsed from wttr.in's one-line format endpoint.

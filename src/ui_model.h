@@ -5,11 +5,20 @@
 // reason about pages and cards without pulling in the whole display stack.
 #include <stdint.h>
 
-// Weather → Usage → Trend → Clock → Notice → Health. Health sits last on purpose:
-// it is the page you swipe to when something looks wrong, not one you pass
-// through. Notice is next to it because it is also a "go and look" page, not a
-// page in the daily rotation.
-enum UiPage { UI_PAGE_WEATHER = 0, UI_PAGE_USAGE = 1, UI_PAGE_TREND = 2, UI_PAGE_CLOCK = 3, UI_PAGE_NOTICE = 4, UI_PAGE_HEALTH = 5, UI_PAGE_COUNT = 6 };
+// Weather → Usage → Trend → Clock → Settings → Notice → Health. Health sits
+// last on purpose: it is the page you swipe to when something looks wrong.
+// Settings is in the daily rotation; Notice stays next to Health because both
+// are "go and look" pages rather than ambient dashboards.
+enum UiPage {
+  UI_PAGE_WEATHER = 0,
+  UI_PAGE_USAGE,
+  UI_PAGE_TREND,
+  UI_PAGE_CLOCK,
+  UI_PAGE_SETTINGS,
+  UI_PAGE_NOTICE,
+  UI_PAGE_HEALTH,
+  UI_PAGE_COUNT
+};
 
 enum UiWeatherCard {
   UI_WC_NOW = 0,
@@ -30,6 +39,20 @@ inline int uiPageNext(int page) { return (page + 1) % UI_PAGE_COUNT; }
 inline int uiPagePrev(int page) { return (page + UI_PAGE_COUNT - 1) % UI_PAGE_COUNT; }
 inline int uiCardNext(int card) { return (card + 1) % UI_WC_COUNT; }
 inline int uiCardPrev(int card) { return (card + UI_WC_COUNT - 1) % UI_WC_COUNT; }
+
+// Weather has six vertical cards; Trend has two ranges (5H / 7D). Keeping the
+// count and wrap here lets the pager, composer and frame-key logic agree on what
+// a vertical step means without pulling in drawing code.
+inline bool uiPageHasVertical(int page) {
+  return page == UI_PAGE_WEATHER || page == UI_PAGE_TREND;
+}
+inline int uiVerticalCount(int page) {
+  return page == UI_PAGE_WEATHER ? UI_WC_COUNT : (page == UI_PAGE_TREND ? 2 : 1);
+}
+inline int uiVerticalNext(int page, int card, int dir) {
+  const int n = uiVerticalCount(page);
+  return (card + dir + n) % n;
+}
 
 // Shared, per-frame UI context (status bar + clock page).
 struct UiEnv {

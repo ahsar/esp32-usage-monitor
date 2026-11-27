@@ -19,10 +19,13 @@
 #include "clock_sync.h"
 #include "usage_history.h"
 #include "trend_store.h"
+#include "usage_day.h"
+#include "usage_day_store.h"
 #include "poller.h"
 #include "util/interval.h"
 #include "util/usage_alert.h"
 #include "util/charge_anim.h"
+#include "util/settings_page.h"
 #include "hw/hw.h"
 #include "hw/net.h"
 #include "voice/i2s_audio.h"
@@ -50,6 +53,12 @@ static int8_t   s_lastFetchJob    = 0;      // FetchJob of the last finished job
 static bool     s_lastFetchOk     = false;
 static uint32_t s_lastFetchDoneMs = 0;      // millis() of that finish, 0 = never
 static AppConfig s_cfg;
+// The live override set shared by the HTTP/BLE settings channel and the new
+// on-device Settings page. Effective values are derived from s_cfg; this keeps
+// the override bits so clearing one remotely still restores config.json.
+static DeviceSettings s_deviceSettings;
+static SettingsView s_settingsView;
+static uint32_t s_settingsSaveErrorUntil = 0;
 // config.json as loaded, before /settings.json is overlaid. Every settings change
 // re-derives s_cfg from this, so clearing an override restores the configured
 // value instead of leaving the override behind.
@@ -72,6 +81,10 @@ static uint32_t s_lastUsageOkMs = 0;
 // plenty, and the write is on this task only (LittleFS, like the token flush).
 static const uint32_t TREND_SAVE_MS = 300000;
 static uint32_t s_lastTrendSaveMs = 0;
+// Seven-day daily aggregates are tiny but still flash: coalesce writes on the
+// same five-minute cadence and flush them on the same shutdown/OTA paths.
+static const uint32_t USAGE_DAY_SAVE_MS = 300000;
+static uint32_t s_lastUsageDaySaveMs = 0;
 // A manual refresh (tap on the title bar) is rate-limited: one tap per five
 // seconds, so a hand on the panel cannot become a poll storm.
 static uint32_t s_lastManualRefreshMs = 0;
@@ -233,6 +246,12 @@ static void refreshEnv(uint32_t now) {
     if (!s_ivEnv.due(now)) return;
     s_ivEnv.ran(now);
 
+    // Midnight is a calendar event, not a fetch event: keep the 7D window
+    // current even while usage polls are failing or the device is offline.
+    if (clockSyncValid() &&
+        usageDayAdvance((uint32_t)time(nullptr), s_cfg.tz_offset_min))
+      s_forceRender = true;
+
     s_env.online = (WiFi.status() == WL_CONNECTED);
     s_env.timeValid = clockSyncValid();
 
@@ -340,6 +359,12 @@ static void refreshEnv(uint32_t now) {
     httpLastTimings(s_health.lastDnsMs, s_health.lastTlsMs, s_health.lastReadMs);
     strlcpy(s_health.fwVersion, FW_VERSION, sizeof(s_health.fwVersion));
 
+    s_settingsView.brightness = s_brightLevel;
+    s_settingsView.chime = s_chimeEnabled;
+    s_settingsView.volume = s_cfg.chime_volume;
+    s_settingsView.chimeEdges = s_cfg.chime_edges;
+    s_settingsView.saveError = (int32_t)(now - s_settingsSaveErrorUntil) < 0;
+
     uiSetEnv(s_env);
 }
 
@@ -348,8 +373,15 @@ static void refreshEnv(uint32_t now) {
 // first, then apply them live. Storing first means the device never claims a
 // change it cannot reproduce after a reboot.
 static bool applyDeviceSettings(const DeviceSettings& st, uint16_t changed) {
-    if (!settingsSave(st)) return false;
+    if (!settingsSave(st)) {
+        s_settingsSaveErrorUntil = millis() + 3000;
+        s_forceRender = true;
+        return false;
+    }
 
+    s_deviceSettings = st;
+    statusChannelSetSettings(st);   // keep the remote channel's partial set in sync
+    s_settingsSaveErrorUntil = 0;
     s_cfg = s_cfgBase;
     settingsOverlay(st, s_cfg);
     s_chimeEnabled = s_cfg.chime;
@@ -374,6 +406,11 @@ static bool applyDeviceSettings(const DeviceSettings& st, uint16_t changed) {
             // until the next hourly sync.
             clockSyncSetOffset(s_cfg.tz_offset_min);
             clockSyncUpdate(millis(), true);
+            // Daily buckets are defined by local midnight. Mixing buckets from
+            // two offsets would silently rewrite history, so start a fresh week.
+            usageDayReset();
+            usageDayStoreClear();
+            s_lastUsageDaySaveMs = 0;
         }
         // The panel is showing another place now; pull everything again instead
         // of waiting out the weather/moon/air periods. Force every poller (the
@@ -387,6 +424,44 @@ static bool applyDeviceSettings(const DeviceSettings& st, uint16_t changed) {
     return true;
 }
 
+// One touch on the Settings page. Numeric rows use the left/right half as -/+;
+// boolean rows toggle. Going through settingsFromQuery keeps the device page on
+// exactly the same validation/persistence path as the signed remote channel.
+static void applySettingsRow(int row, int dir) {
+    const char* key = nullptr;
+    int value = 0;
+    switch (row) {
+        case SETTINGS_ROW_BRIGHTNESS:
+            key = "brightness";
+            value = settingsStep(s_brightLevel, dir, 1, 4);
+            break;
+        case SETTINGS_ROW_CHIME:
+            key = "chime";
+            value = s_chimeEnabled ? 0 : 1;
+            break;
+        case SETTINGS_ROW_VOLUME:
+            key = "volume";
+            value = settingsStep((int)s_cfg.chime_volume, dir, 0, 5);
+            break;
+        case SETTINGS_ROW_EDGES:
+            key = "chime_edges";
+            value = s_cfg.chime_edges ? 0 : 1;
+            break;
+        default:
+            return;
+    }
+
+    char query[32], err[64];
+    snprintf(query, sizeof(query), "%s=%d", key, value);
+    DeviceSettings next = s_deviceSettings;
+    uint16_t changed = SET_NONE;
+    if (!settingsFromQuery(query, next, changed, err, sizeof(err))) {
+        Serial.printf("settings page: rejected '%s': %s\n", query, err);
+        return;
+    }
+    applyDeviceSettings(next, changed);
+}
+
 static UiData currentUiData() {
     UiData d;
     d.usage    = &s_usage;
@@ -396,6 +471,7 @@ static UiData currentUiData() {
     d.forecast = &s_forecast;
     d.notice   = &s_notice;
     d.health   = &s_health;
+    d.settings = &s_settingsView;
     d.hasAir   = s_cfg.waqi_token[0] != 0;
     return d;
 }
@@ -422,6 +498,7 @@ static uint32_t uiFrameKey(uint32_t now) {
     uint32_t h = 2166136261u;
     h = hashMix(h, (uint32_t)pagerPage());
     h = hashMix(h, (uint32_t)pagerCard());
+    if (pagerPage() == UI_PAGE_TREND) h = hashMix(h, (uint32_t)pagerTrendRange());
     h = hashMix(h, (uint32_t)(int)(pagerOffset() * 4.0f));   // quantised drag offset
     h = hashMix(h, flags);
     h = hashMix(h, (uint32_t)s_env.hh);
@@ -476,6 +553,16 @@ static uint32_t uiFrameKey(uint32_t now) {
         h = hashMix(h, s_noticeRev);
         if (s_notice.hasCountdown) h = hashMix(h, s_notice.countdownSec / 60u);
     }
+    // Settings normally repaint through s_forceRender, but hashing the effective
+    // values also covers a remote change landing between env ticks and the brief
+    // save-error banner expiring on its own.
+    if (pagerPage() == UI_PAGE_SETTINGS) {
+        h = hashMix(h, (uint32_t)s_settingsView.brightness);
+        h = hashMix(h, s_settingsView.chime ? 1u : 0u);
+        h = hashMix(h, (uint32_t)s_settingsView.volume);
+        h = hashMix(h, s_settingsView.chimeEdges ? 1u : 0u);
+        h = hashMix(h, s_settingsView.saveError ? 1u : 0u);
+    }
     // The agent chip moves on its own: a session starting or ending changes the
     // text, and "esp32 done" expires after AGENT_ENDED_MS with no other event to
     // trigger the repaint that takes it away.
@@ -510,7 +597,8 @@ static void forceRefreshVisible(uint32_t now) {
             pollerForce(FETCH_FORECAST, now);
             break;
         case UI_PAGE_NOTICE:
-            return;                     // pushed by the PC, nothing to fetch
+        case UI_PAGE_SETTINGS:
+            return;                     // pushed/configured locally, nothing to fetch
         default:
             pollerForce(FETCH_USAGE, now);
             break;
@@ -626,8 +714,10 @@ static void uiFrame(uint32_t now) {
 #endif
                 ;
     bool activity = tp.justPressed || tp.down || keyHit;
+    bool wakeOnly = false;
     if (activity) {
         if (s_screenDim) {
+            wakeOnly = true;
             screenWake();
             if (tp.justPressed) pagerSwallowNextTap();
             if (keyHit)         s_swallowKey   = true;
@@ -657,9 +747,45 @@ static void uiFrame(uint32_t now) {
     // screen owns the panel: its keyboard has buttons up there. Not while an
     // agent card is up either: those screens have no title bar, and a tap there
     // means "next card".
-    if (!s_wifi.open && !modal && tp.justPressed && tp.y < 33) {
+    if (!wakeOnly && !s_wifi.open && !modal && tp.justPressed && tp.y < 33) {
         pagerSwallowNextTap();
         forceRefreshVisible(now);
+    }
+
+    // Settings rows own taps, but a setting is applied only after release is
+    // classified as a tap. Otherwise every drag that happened to begin on a row
+    // would also change a value and write flash. The pager still sees the press
+    // (and clears its swallow once a drag locks an axis), so navigation is intact.
+    static int      s_settingsPressRow = SETTINGS_ROW_NONE;
+    static int      s_settingsPressDir = 0;
+    static int      s_settingsPressX = 0, s_settingsPressY = 0;
+    static uint32_t s_settingsPressMs = 0;
+    const bool onSettings = !wakeOnly && !s_wifi.open && !modal &&
+                            pagerPage() == UI_PAGE_SETTINGS;
+    if (onSettings && tp.justPressed && tp.y >= 33) {
+        int row = settingsRowAt(tp.y);
+        if (row != SETTINGS_ROW_NONE) {
+            s_settingsPressRow = row;
+            s_settingsPressDir = tp.x < HW_W / 2 ? -1 : +1;
+            s_settingsPressX = tp.x; s_settingsPressY = tp.y;
+            s_settingsPressMs = now;
+            pagerSwallowNextTap();
+        } else {
+            s_settingsPressRow = SETTINGS_ROW_NONE;
+        }
+    } else if (tp.justPressed) {
+        s_settingsPressRow = SETTINGS_ROW_NONE;
+    }
+    if (s_settingsPressRow != SETTINGS_ROW_NONE && tp.down &&
+        (abs(tp.x - s_settingsPressX) >= 8 || abs(tp.y - s_settingsPressY) >= 8)) {
+        s_settingsPressRow = SETTINGS_ROW_NONE; // drag: page/card gesture, not a setting
+    }
+    if (s_settingsPressRow != SETTINGS_ROW_NONE && tp.justReleased) {
+        bool tap = abs(tp.x - s_settingsPressX) < 8 &&
+                   abs(tp.y - s_settingsPressY) < 8 && now - s_settingsPressMs < 350;
+        int row = s_settingsPressRow, dir = s_settingsPressDir;
+        s_settingsPressRow = SETTINGS_ROW_NONE;
+        if (tap) applySettingsRow(row, dir);
     }
 
 #ifdef FRAME_DUMP
@@ -817,13 +943,15 @@ static void flushPendingTokens() {
     }
 }
 
-// Persist the trend ring on the way into a reboot/power-off. The periodic save
-// covers the five-minute window; this is what makes the last few samples survive
-// an OTA or the power key instead of vanishing with the RAM ring.
-static void saveTrendNow() {
+// Persist both usage histories on the way into a reboot/power-off. Periodic
+// saves cover the five-minute window; this makes the latest 5H samples and 7D
+// buckets survive an OTA or the power key instead of vanishing with RAM state.
+static void saveUsageHistoryNow() {
     if (!clockSyncValid()) return;
-    if (trendStoreSave((uint32_t)time(nullptr), millis() / 1000u))
-        s_lastTrendSaveMs = millis();
+    const uint32_t now = millis();
+    const uint32_t epoch = (uint32_t)time(nullptr);
+    if (trendStoreSave(epoch, now / 1000u)) s_lastTrendSaveMs = now;
+    if (usageDayStoreSave(epoch, s_cfg.tz_offset_min)) s_lastUsageDaySaveMs = now;
 }
 
 // Publish whatever the background fetch task finished: persist rotated tokens,
@@ -875,11 +1003,20 @@ static void serviceFetch() {
                       s_usage.rollingPercent);
             s_lastUsageOkMs = millis();
 
-            // Persist at most every five minutes: this is a cache of the last
-            // two hours, not a log, and every write is flash on the loop task.
+            // Persist at most every five minutes: the 5H ring is a recent cache,
+            // and the 7D file is only seven aggregates. Both writes stay here on
+            // the loop task, never on the fetch worker.
             if (clockSyncValid() && millis() - s_lastTrendSaveMs >= TREND_SAVE_MS) {
                 if (trendStoreSave((uint32_t)time(nullptr), nowMono))
                     s_lastTrendSaveMs = millis();
+            }
+            if (clockSyncValid() && s_usage.weeklyPresent) {
+                usageDayPush((uint32_t)time(nullptr), s_cfg.tz_offset_min,
+                             s_usage.weeklyUsedMicroCents);
+                if (millis() - s_lastUsageDaySaveMs >= USAGE_DAY_SAVE_MS) {
+                    if (usageDayStoreSave((uint32_t)time(nullptr), s_cfg.tz_offset_min))
+                        s_lastUsageDaySaveMs = millis();
+                }
             }
 
             // Threshold cues. Only a successful poll feeds this: a stale cached
@@ -923,7 +1060,7 @@ static void otaStopped(bool ok) {
         // with the reboot and the next use of the stale one revokes the whole
         // family (see AGENTS.md).
         flushPendingTokens();
-        saveTrendNow();
+        saveUsageHistoryNow();
         return;
     }
     // Nothing was written and the device keeps running, so drop the progress
@@ -953,6 +1090,7 @@ void setup() {
     DeviceSettings st;
     settingsClear(st);
     settingsLoad(st);
+    s_deviceSettings = st;
     settingsOverlay(st, s_cfg);
     if (st.set & SET_BRIGHTNESS) {
         s_brightLevel = st.brightness;
@@ -975,6 +1113,9 @@ void setup() {
     // before the first fetch can push a sample.
     trendReset();
     trendStoreRestore(clockSyncValid() ? (uint32_t)time(nullptr) : 0, millis() / 1000u);
+    usageDayReset();
+    usageDayStoreRestore(clockSyncValid() ? (uint32_t)time(nullptr) : 0,
+                         s_cfg.tz_offset_min);
 
     s_chimeEnabled = s_cfg.chime;
     chimeSetVolume(s_cfg.chime_volume);
@@ -1122,7 +1263,7 @@ void loop() {
         // token: hwPowerOff() cuts the rails and the device comes back holding
         // the one it already used.
         flushPendingTokens();
-        saveTrendNow();
+        saveUsageHistoryNow();
         hwPowerOff();
     }
 

@@ -14,6 +14,7 @@ struct UiData {
   const ForecastData* forecast;
   const NoticeData*  notice;
   const HealthData*  health;
+  const SettingsView* settings;
   bool               hasAir;   // a waqi token is configured
 };
 

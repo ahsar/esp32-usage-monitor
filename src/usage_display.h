@@ -14,11 +14,15 @@ void uiSetAnimMs(uint32_t ms);
 // Cards are drawn at (ox, oy) so two of them can be composed for the swipe
 // transition. Each card paints its own background rect.
 void uiDrawUsage(const UsageData& u, int ox, int oy);
-void uiDrawTrend(const UsageData& u, int ox, int oy);
+void uiDrawTrend(const UsageData& u, int range, int ox, int oy);
 void uiDrawWeatherCard(int card, const WeatherData& w, const MoonData& m,
                        const AirData& a, const ForecastData& f, bool hasAirToken,
                        int ox, int oy);
 void uiDrawClock(int ox, int oy);
+
+// On-device controls for the four runtime-safe settings. Values are effective
+// values (config + overrides), not raw override fields.
+void uiDrawSettings(const SettingsView& s, int ox, int oy);
 
 // The Notice page: what the PC last pushed over the device channel
 // (parse/notice_parse.h), already resolved against the clock by main.cpp.

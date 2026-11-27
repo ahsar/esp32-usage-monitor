@@ -140,7 +140,8 @@ void frameDumpTick(uint32_t now, const UiData& d) {
   // from their own walkers; the page walk below keeps its own counter.
   if (s_wifiIdx  < (uint32_t)kWIFI_DUMP_N) return;
   if (s_agentIdx < (uint32_t)kAGENT_DUMP_N) return;
-  if (s_dumpIdx >= (uint32_t)(UI_PAGE_COUNT + UI_WC_COUNT - 1)) return;
+  // One frame per page, the five non-Now weather cards, and Trend's 7D range.
+  if (s_dumpIdx >= (uint32_t)(UI_PAGE_COUNT + UI_WC_COUNT)) return;
   if (now < s_dumpNext) return;
   // Wait for real data (or give up after 60s) so the cards aren't placeholders.
   bool ready = d.usage->valid && d.weather->valid && (!d.hasAir || d.air->valid);
@@ -150,14 +151,20 @@ void frameDumpTick(uint32_t now, const UiData& d) {
   uint32_t idx = s_dumpIdx;
   if (idx < UI_PAGE_COUNT) {
     pagerSetPage((int)idx);
-  } else {
+    pagerSetTrendRange(0);
+  } else if (idx < (uint32_t)(UI_PAGE_COUNT + UI_WC_COUNT - 1)) {
     pagerSetPage(UI_PAGE_WEATHER);
     pagerSetCard((int)(idx - UI_PAGE_COUNT + 1));
+  } else {
+    pagerSetPage(UI_PAGE_TREND);
+    pagerSetTrendRange(1);
   }
   pagerCancelAnim();
 
   uiRender(d);
   dumpCanvas(idx);
   s_dumpIdx++;
+  if (s_dumpIdx >= (uint32_t)(UI_PAGE_COUNT + UI_WC_COUNT))
+    Serial.println("FRAME_DONE");
 }
 #endif

@@ -8,45 +8,54 @@ and a clock — and the panel reacts while the agent is working.
   <img src="docs/screens/usage.png" width="300" alt="Usage page with the 5-hour, weekly and monthly meters">
 </p>
 
-Six pages (Weather · Usage · Trend · Clock · Notice · Health) driven by touch or
-key, six weather cards, an OpenCode status bridge with chimes, a Trend page that
-plots spend rate and time-to-limit, a Notice page for what the PC pushes (the next
-meeting, a finished deploy, …), and a Health page for the device's own link,
-memory and fetch timings.
+Seven pages (Weather · Usage · Trend · Clock · Settings · Notice · Health) driven
+by touch or key, six weather cards, an OpenCode status bridge with chimes, a Trend
+page with 5-hour detail and a seven-day spend view, a Notice page for what the PC
+pushes (the next meeting, a finished deploy, …), and a Health page for the
+device's own link, memory and fetch timings.
 
 ## Screens
 
 <p align="center">
   <img src="docs/screens/weather-now.png" width="200" alt="Weather page, Now card">
   <img src="docs/screens/usage.png" width="200" alt="Usage page">
-  <img src="docs/screens/trend.png" width="200" alt="Trend page">
+  <img src="docs/screens/trend.png" width="200" alt="Trend page, 5H view">
   <img src="docs/screens/clock.png" width="200" alt="Clock page">
   <br>
-  <sub><b>Weather</b> (Now card) &nbsp;·&nbsp; <b>Usage</b> &nbsp;·&nbsp; <b>Trend</b> &nbsp;·&nbsp; <b>Clock</b></sub>
+  <sub><b>Weather</b> (Now card) &nbsp;·&nbsp; <b>Usage</b> &nbsp;·&nbsp; <b>Trend 5H</b> &nbsp;·&nbsp; <b>Clock</b></sub>
+</p>
+
+<p align="center">
+  <img src="docs/screens/trend-7d.png" width="200" alt="Trend page, 7D view">
+  <img src="docs/screens/settings.png" width="200" alt="Settings page">
   <br>
-  <sub>(the sixth page, <b>Health</b> — link, memory and last-fetch timings — and
-  <b>Notice</b>, what the PC last pushed, are not pictured)</sub>
+  <sub><b>Trend 7D</b> &nbsp;·&nbsp; <b>Settings</b></sub>
+  <br>
+  <sub>(<b>Notice</b> and <b>Health</b> are not pictured)</sub>
 </p>
 
 The Weather page holds six vertical cards — swipe up/down to move between them:
 
 <p align="center">
+  <img src="docs/screens/weather-now.png" width="200" alt="Weather card: Now">
+  <img src="docs/screens/weather-forecast.png" width="200" alt="Weather card: Forecast">
   <img src="docs/screens/weather-sun.png" width="200" alt="Weather card: Sun">
+  <br>
   <img src="docs/screens/weather-air.png" width="200" alt="Weather card: Air">
   <img src="docs/screens/weather-moon.png" width="200" alt="Weather card: Moon">
   <img src="docs/screens/weather-moonset.png" width="200" alt="Weather card: Moonrise and Moonset">
   <br>
-  <sub><b>Sun</b> &nbsp;·&nbsp; <b>Air</b> &nbsp;·&nbsp; <b>Moon</b> &nbsp;·&nbsp; <b>Moonrise</b></sub>
+  <sub><b>Now</b> &nbsp;·&nbsp; <b>Forecast</b> &nbsp;·&nbsp; <b>Sun</b> &nbsp;·&nbsp; <b>Air</b> &nbsp;·&nbsp; <b>Moon</b> &nbsp;·&nbsp; <b>Moonrise</b></sub>
 </p>
 
 The bottom dot row marks the current page and the right-hand dot column the
-current weather card. These are real captures from the device — see
+current weather card or Trend range. These are real captures from the device — see
 [Notes](#notes) for how to regenerate them.
 
 ## Features
 
-- **Six horizontal pages** — Weather ↔ Usage ↔ Trend ↔ Clock ↔ Notice ↔ Health:
-  swipe, tap or press Key1.
+- **Seven horizontal pages** — Weather ↔ Usage ↔ Trend ↔ Clock ↔ Settings ↔
+  Notice ↔ Health: swipe, tap or press Key1.
 - **Six weather cards** — Now → Forecast → Sun → Air → Moon → Moonrise/Moonset.
   The forecast is three days of hi/lo + rain chance from Open-Meteo.
 - **Usage meters** — 5-hour rolling / weekly / monthly, each with a spend figure
@@ -58,10 +67,17 @@ current weather card. These are real captures from the device — see
   (`12m old`) when they have gone stale, and a tap on that strip refreshes the
   page's data immediately. When the OAuth token needs re-authorising the page
   says so — and how — instead of drawing bars that look like a fetch in flight.
-- **Trend page** — 5-hour rolling spend, `$/h` burn rate, estimated time to
-  limit, plus a cumulative spend curve and per-poll bars. The ring is restored
-  from `/trend.txt` at boot (pruned to the current rolling window), so an OTA or a
-  power cycle no longer blanks it.
+- **Trend page** — tap or swipe vertically for **5H / 7D**. The 5H view keeps the
+  rolling spend, `$/h` burn rate, time-to-limit, cumulative curve and per-poll
+  bars; the 7D view shows seven local-day spend bars, total, daily average and
+  observed-day count. Offline days stay empty instead of pretending to be `$0`;
+  the first baseline and intervals crossing midnight are marked partial.
+  `/trend.txt` preserves the 5H ring and `/usage-day.txt` preserves the seven
+  daily aggregates across OTA, reboot and power-off.
+- **Settings page** — adjust awake brightness, chime on/off, volume and the
+  opt-in session-edge chime directly on the panel. Numeric rows use the left/right
+  half as `-` / `+`; boolean rows toggle. Changes use the same `/settings.json`
+  override store as the PC tools, apply immediately and need no `uploadfs`.
 - **Notice page** — one line pushed from the PC over the same signed channel
   (`tools/status-notice.sh`): a meeting countdown, a deploy, anything. It carries
   a mandatory TTL, so a notice can never sit on the panel pretending to be current.
@@ -79,10 +95,10 @@ current weather card. These are real captures from the device — see
   timings, and the firmware version. All of it used to need a USB cable.
 - **Chimes** are synthesised at boot on the ES8311 codec — nothing to upload. Soft
   struck notes rather than beeps, with a loudness (`volume`) you can set live.
-- **Remote settings** — chime (and its volume), brightness and the whole location (place,
-  coordinates, timezone, air station) are changeable over the status endpoint
-  with `tools/status-settings.sh`, so tuning the device never means another
-  `uploadfs`.
+- **Remote settings** — chime (and its volume), brightness and the whole location
+  (place, coordinates, timezone, air station) are changeable over the status
+  endpoint with `tools/status-settings.sh`; the four everyday controls also live
+  on the Settings page. Neither path rewrites `config.json` or needs `uploadfs`.
 - **OAuth device flow** — authorise once with `tools/authorize.py`; the refresh
   token rotates automatically and is persisted to LittleFS.
 - **WiFi setup UI** on first boot — scan, pick a network, type the password with
@@ -462,8 +478,10 @@ all. See
 │   ├── status_server.cpp/h  # HTTP transport for that channel (port 80)
 │   ├── ble_status.cpp/h     # the same channel over a BLE GATT service
 │   ├── clock_sync.cpp/h     # NTP bootstrap + RTC resync scheduling
-│   ├── usage_history.cpp/h  # RAM ring of spend samples (Trend page)
+│   ├── usage_history.cpp/h  # RAM ring of spend samples (Trend 5H)
 │   ├── trend_store.cpp/h    # persists that ring to /trend.txt (reboot-safe)
+│   ├── usage_day.cpp/h      # seven local-day spend aggregates (Trend 7D)
+│   ├── usage_day_store.cpp/h# persists them to /usage-day.txt
 │   ├── storage.cpp/h        # LittleFS mount helper
 │   ├── config.h             # AppConfig + LittleFS JSON loader
 │   ├── token_store.cpp/h    # OAuth tokens persisted to LittleFS
@@ -476,7 +494,7 @@ all. See
 │   ├── frame_dump.cpp/h     # -DFRAME_DUMP screen walker (screenshot tool)
 │   ├── diag.cpp/h           # boot/fetch freeze diagnostics
 │   ├── usage_display.h      # public UI drawing API
-│   ├── ui/                  # cards, trend, health, primitives, icons, lvgl_text, theme
+│   ├── ui/                  # cards, trend, settings, health, primitives, icons, theme
 │   ├── parse/               # header-only parsers (usage/weather/forecast/moon/air/
 │   │                        #   settings, agent context + sessions, notices)
 │   ├── util/                # dependency-free helpers (host-unit-tested)
@@ -493,8 +511,9 @@ all. See
 ## Tests
 
 The pure helpers under `src/util/` (epoch/date parsing, weather-icon kind, moon
-phase, AQI label, trend math, the usage pace/alert thresholds and the health
-formatting, `Interval`, the shared config/settings ranges), the header-only
+phase, AQI label, trend math, seven-day usage aggregation, the usage pace/alert
+thresholds and the health formatting, `Interval`, the shared config/settings
+ranges and Settings-page input geometry), the header-only
 parsers under `src/parse/` (usage meters, wttr one-line, moon/air JSON, the
 settings/WiFi/agent requests, the HTTP and BLE framings and the agent state
 machine) and the poll scheduler in `src/poller.cpp` are free of Arduino and
@@ -515,8 +534,9 @@ CI runs that plus `pio run -e esp32-usage-monitor` on every push and PR.
   forget.
 - The screenshots above come from the device itself. Build with
   `PLATFORMIO_BUILD_FLAGS='-DFRAME_DUMP' pio run -e esp32-usage-monitor -t upload`,
-  then `python3 tools/frame_dump.py /dev/cu.usbmodemXXXX docs/screens` walks the
-  pages and rebuilds each raw RGB565 frame as a PNG.
+  then `python3 tools/frame_dump.py /dev/cu.usbmodemXXXX docs/screens --reset-run`
+  waits for USB re-enumeration, resets into the walk, and rebuilds each raw
+  RGB565 frame as a PNG.
 - Sources: weather from [wttr.in](https://wttr.in/Beijing) (the config `place`,
   Beijing by default), moon data from MET Norway (config `lat`/`lon`), air quality
   from [waqi](https://aqicn.org) (config `waqi_station`, the US Embassy monitoring

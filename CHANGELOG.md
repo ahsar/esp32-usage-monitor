@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A seven-day Usage trend.** Trend now switches vertically between the existing
+  5H detail and a 7D daily-spend chart. Daily buckets come from weekly-meter
+  deltas, survive reboot/OTA in `/usage-day.txt`, and keep offline days explicit
+  instead of drawing them as zero spend.
+- **An on-device Settings page.** Brightness, chime, volume and the opt-in
+  session-edge chime can be changed directly on the panel. It shares the PC
+  settings channel's validation and `/settings.json` override store, applies
+  changes immediately and never rewrites `config.json`.
 - **One agent card per OpenCode session.** The panel now shows a stack of cards —
   one breathing ring per live session, each with its own project, state and
   elapsed time — instead of a single aggregate screen that hid the second window.

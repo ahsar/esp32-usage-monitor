@@ -58,7 +58,8 @@ pio run -e esp32-usage-monitor -t uploadfs
 `workspace_id` (the `wrk_...` org id) is the only required base field. After
 editing config, re-run `uploadfs` — except for chime, its volume, brightness, the location
 (place/coords/tz/air station): those are also settable at runtime over the
-settings channel, which needs no `uploadfs` at all (docs/pc-bridge.md).
+settings channel or, for the four everyday controls, the on-device Settings page.
+Neither path needs `uploadfs` (docs/pc-bridge.md, docs/ui-navigation.md).
 
 > **⚠️ Token lifecycle.** The refresh token is single-use and *rotates* on every
 > refresh; reusing an old one revokes the whole token family (then you must
@@ -86,14 +87,16 @@ x86_64-only binary and needs an arm64 replacement) is in the README,
 |---|---|
 | `src/main.cpp` | Entrypoint: `setup()`/`loop()` wiring, `uiFrame` render gate + idle/dim, the agent modal/ambient decision and card selection, power-off, chime dispatch, WiFi/mDNS bring-up. **Tunables live at the top.** |
 | `src/poller.{h,cpp}` | Poll schedule + exponential backoff + wedge ladder + AP re-selection trigger. **Pure & host-tested** — change here, not in `main.cpp`, for anything about *when/what* to fetch. |
-| `src/data_types.h` | Shared PODs (`UsageData`, `WeatherData`, `MoonData`, `AirData`, `HealthData`) + `FetchJob`. Add a payload field here. |
+| `src/data_types.h` | Shared PODs (`UsageData`, `UsageWeek`, `WeatherData`, `MoonData`, `AirData`, `HealthData`, `SettingsView`) + `FetchJob`. Add a payload field here. |
 | `src/ui_model.h` | Neutral UI enums (`UiPage`, `UiWeatherCard`) + `UiEnv`. Add a page/card here. |
 | `src/ui_compose.{h,cpp}` | Picks page/card(s) for the pager state incl. the two-tile swipe transition. |
 | `src/pager.{h,cpp}` | Two-axis gesture + snap/animation state machine. Touch/drag behaviour, including the agent card stack's axis (`pagerSetAgentMode`). |
 | `src/usage_display.h` | Public UI drawing API (frame setup, page/card renderers, dots). |
-| `src/ui/` | Drawing impl: `cards`, `trend`, `health`, `primitives` (fonts + text helpers), `icons`, `lvgl_text`, shared palette `theme.h`. |
-| `src/usage_history.{h,cpp}` | Ring of rolling spend samples feeding the trend page. |
-| `src/trend_store.{h,cpp}` | Persists that ring to `/trend.txt` and rebases it onto the boot timeline (`trendNowSec()`), so an OTA/power cycle does not blank the Trend page. Loop task only (LittleFS). |
+| `src/ui/` | Drawing impl: `cards`, `trend`, `settings`, `health`, `primitives` (fonts + text helpers), `icons`, `lvgl_text`, shared palette `theme.h`. |
+| `src/usage_history.{h,cpp}` | Ring of rolling spend samples feeding the Trend page's 5H view. |
+| `src/trend_store.{h,cpp}` | Persists that ring to `/trend.txt` and rebases it onto the boot timeline (`trendNowSec()`), so an OTA/power cycle does not blank the 5H view. Loop task only (LittleFS). |
+| `src/usage_day.{h,cpp}` | Seven local-day spend aggregates for the Trend page's 7D view. **Pure & host-tested**; weekly-meter deltas, resets, gaps and day pruning live here. |
+| `src/usage_day_store.{h,cpp}` | Persists those aggregates to `/usage-day.txt` with an atomic temp-file rename. Loop task only (LittleFS). |
 | `src/fetch_task.{h,cpp}` | Background FreeRTOS worker: job/result queues, token hand-off. Threading rules in the header. |
 | `src/status_channel.{h,cpp}` | The transport-neutral device channel: HMAC auth, the agent session table + state machine, notices, settings validation/dispatch and the WiFi credentials request. Both transports call `statusChannelHandle()`; `statusChannelTick()` expires the notice and silent sessions. **Add a request kind here, once.** |
 | `src/status_server.{h,cpp}` | The HTTP transport for that channel: port 80, a bounded request-head read, then the query + `X-Ts`/`X-Sig` pair handed to `statusChannelHandle()`. |
@@ -106,7 +109,7 @@ x86_64-only binary and needs an arm64 replacement) is in the README,
 | `src/config.h` | `AppConfig` + LittleFS JSON loader (`/config.json`). Add a config field here. |
 | `src/storage.{h,cpp}` | One-shot LittleFS mount helper. |
 | `src/token_store.{h,cpp}` | OAuth tokens in `/tokens.json` + config fallback. |
-| `src/settings_store.{h,cpp}` | Settings-channel overrides in `/settings.json`, overlaid on `AppConfig` at boot. |
+| `src/settings_store.{h,cpp}` | Settings-page and settings-channel overrides in `/settings.json`, overlaid on `AppConfig` at boot. |
 | `src/clock_sync.{h,cpp}` | NTP bootstrap + RTC resync; `clockSyncValid()` gates all TLS. |
 | `src/wifi_setup.{h,cpp}` | WiFi config UI (scan list, button-based password entry). |
 | `src/frame_dump.{h,cpp}` | `-DFRAME_DUMP` screen walker streaming canvases over USB CDC. |
@@ -171,13 +174,16 @@ linked deep dive before changing the area.
   point is that rssi cannot tell them apart. See docs/network-polling.md.
 - **The boot PWRON press must not power the board off.** `loop()` consumes the
   AXP IRQ the boot press latched and only acts on a fresh one.
-- **Settings live in `/settings.json`, never back in `config.json`.** The settings
-  channel (`status_server` → `applyDeviceSettings()` in `main.cpp`) writes overrides
-  to their own file and overlays them on the config at boot, so the packed
+- **Settings live in `/settings.json`, never back in `config.json`.** Both the
+  on-device Settings page and the settings channel (`status_server` →
+  `applyDeviceSettings()` in `main.cpp`) write overrides to their own file and
+  overlay them on the config at boot, so the packed
   `data/config.json` stays the single source of the *configured* values that
   `tools/uploadfs_guard.py` reasons about. Clearing an override must re-derive
   `s_cfg` from `s_cfgBase`, or the old value sticks. The write is flash, so it runs
-  on the loop task (the HTTP handler), like the token flush — never the fetch task.
+  on the loop task (the HTTP handler or Settings-page touch), like the token flush
+  — never the fetch task. `applyDeviceSettings()` also republishes the partial set
+  to `statusChannelSetSettings()` so the two entry points cannot drift.
   **WiFi credentials are the one thing that goes the other way**: they are an
   instruction to act, not an override, they are a secret that has no business in a
   readable overrides file, and they are stored in NVS (`netSaveCred()`, only once
@@ -185,6 +191,11 @@ linked deep dive before changing the area.
   docs/pc-bridge.md. Neither path may run the radio from inside the request
   handler: the credentials a request carries are applied at the bottom of
   `loop()`, after the reply that authorised them is out.
+- **The 7D usage view is an observed history, not an estimate.** `usage_day.cpp`
+  derives daily buckets from weekly-meter deltas, treats a drop as a weekly reset,
+  and keeps offline days explicit (`samples == 0`) instead of drawing zero spend.
+  Its LittleFS writes stay on the loop task; changing `tz_offset_min` clears the
+  week because local-midnight buckets from two offsets are not comparable.
 - **`uploadfs` erases the device's rotated tokens.** Run `authorize.py` first
   (see the token-lifecycle warning above); the `uploadfs` guard enforces it.
 - **The device channel is one implementation with two transports.** `status_channel.cpp`

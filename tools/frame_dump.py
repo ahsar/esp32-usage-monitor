@@ -2,7 +2,7 @@
 """Capture the firmware's -DFRAME_DUMP screen walk and rebuild it as PNGs.
 
 Build with:  PLATFORMIO_BUILD_FLAGS='-DFRAME_DUMP' pio run -e esp32-usage-monitor -t upload
-Then run:    python3 tools/frame_dump.py [port] [outdir]
+Then run:    python3 tools/frame_dump.py [port] [outdir] [--reset-run]
 
 The device streams, per screen, a line "FRAME <idx> <w> <h>\\n" followed by
 w*h*2 raw little-endian RGB565 bytes and a '\\n'. Useful for checking layout
@@ -62,23 +62,47 @@ def read_exact(ser, n, deadline):
 
 
 def main():
-    port = sys.argv[1] if len(sys.argv) > 1 else "/dev/cu.usbmodem1101"
-    outdir = sys.argv[2] if len(sys.argv) > 2 else "."
+    reset_run = "--reset-run" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    port = args[0] if len(args) > 0 else "/dev/cu.usbmodem1101"
+    outdir = args[1] if len(args) > 1 else "."
     os.makedirs(outdir, exist_ok=True)
 
-    ser = serial.Serial(port, 115200, timeout=0.3)
+    open_deadline = time.time() + 30
+    while True:
+        try:
+            ser = serial.Serial(port, 115200, timeout=0.3)
+            break
+        except (OSError, serial.SerialException):
+            if time.time() >= open_deadline:
+                raise
+            time.sleep(0.2)
     ser.setDTR(False)
     ser.setRTS(False)
     time.sleep(0.3)
+    if reset_run:
+        # Same run-mode reset as serial_capture.py: hold EN low, leave IO0 high,
+        # then release. Opening the port does not reset this board by itself.
+        ser.dtr = False
+        ser.rts = True
+        time.sleep(0.1)
+        ser.rts = False
+        time.sleep(0.05)
     ser.reset_input_buffer()
 
-    pending = b""
     frames = 0
+    last_frame = 0.0
     deadline = time.time() + 180
-    while frames < 8 and time.time() < deadline:
+    while time.time() < deadline:
         line = ser.readline()
         if not line:
+            # The walk emits a frame every 1.5 s. Once it has produced frames,
+            # a longer quiet period means the main page walk is finished.
+            if frames and time.time() - last_frame > 90:
+                break
             continue
+        if line.strip() == b"FRAME_DONE":
+            break
         m = re.match(rb"^FRAME (\d+) (\d+) (\d+)\s*$", line.strip())
         if not m:
             if line.strip():
@@ -95,6 +119,7 @@ def main():
         write_png(path, w, h, rows)
         print("wrote %s (%dx%d)" % (path, w, h))
         frames += 1
+        last_frame = time.time()
     ser.close()
     if frames == 0:
         print("no frames captured (is the firmware built with -DFRAME_DUMP?)")

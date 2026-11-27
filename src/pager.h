@@ -17,6 +17,7 @@ bool pagerUpdate();
 
 int   pagerPage();
 int   pagerCard();
+int   pagerTrendRange();   // 0 = 5H, 1 = 7D; independent of the weather card
 float pagerOffset();
 bool  pagerAnimating();
 
@@ -52,4 +53,5 @@ int  pagerTakeAgentStep();
 // Direct jumps (used by the FRAME_DUMP debug walker).
 void pagerSetPage(int page);
 void pagerSetCard(int card);
+void pagerSetTrendRange(int range);
 void pagerCancelAnim();

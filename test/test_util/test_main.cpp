@@ -27,6 +27,9 @@
 #include "util/health_util.h"
 #include "util/charge_anim.h"
 #include "util/trend_store_util.h"
+#include "util/usage_day_util.h"
+#include "util/settings_page.h"
+#include "usage_day.h"
 #include "parse/notice_parse.h"
 #include "parse/agent_sessions.h"
 #include "ui_model.h"
@@ -665,6 +668,7 @@ void test_usage_parse_clamps_and_zero_limit(void) {
   TEST_ASSERT_TRUE(usageParse(json, 0, u));
   TEST_ASSERT_EQUAL_INT(100, u.rollingPercent);   // clamped
   TEST_ASSERT_EQUAL_INT(0, u.weeklyPercent);      // zero limit -> 0
+  TEST_ASSERT_TRUE(u.weeklyPresent);              // presence is not a nonzero limit
 }
 
 void test_usage_parse_bad_input(void) {
@@ -1162,6 +1166,7 @@ void test_usage_parse_micro_cents(void) {
   TEST_ASSERT_EQUAL_UINT64(142000000ULL, u.rollingUsedMicroCents);
   TEST_ASSERT_EQUAL_UINT64(1000000000ULL, u.rollingLimitMicroCents);
   TEST_ASSERT_EQUAL_UINT64(0ULL, u.weeklyUsedMicroCents);   // absent meter stays 0
+  TEST_ASSERT_FALSE(u.weeklyPresent);
 }
 
 // ---- ui_model wrap helpers ------------------------------------------------
@@ -1181,6 +1186,17 @@ void test_ui_model_card_wrap(void) {
   TEST_ASSERT_EQUAL_INT(0, uiCardNext(UI_WC_COUNT - 1));
   TEST_ASSERT_EQUAL_INT(UI_WC_COUNT - 1, uiCardPrev(0));
   TEST_ASSERT_EQUAL_INT(0, uiCardPrev(1));
+}
+
+void test_ui_model_vertical_ranges(void) {
+  TEST_ASSERT_TRUE(uiPageHasVertical(UI_PAGE_WEATHER));
+  TEST_ASSERT_TRUE(uiPageHasVertical(UI_PAGE_TREND));
+  TEST_ASSERT_FALSE(uiPageHasVertical(UI_PAGE_SETTINGS));
+  TEST_ASSERT_EQUAL_INT(UI_WC_COUNT, uiVerticalCount(UI_PAGE_WEATHER));
+  TEST_ASSERT_EQUAL_INT(2, uiVerticalCount(UI_PAGE_TREND));
+  TEST_ASSERT_EQUAL_INT(1, uiVerticalNext(UI_PAGE_TREND, 0, +1));
+  TEST_ASSERT_EQUAL_INT(0, uiVerticalNext(UI_PAGE_TREND, 1, +1));
+  TEST_ASSERT_EQUAL_INT(1, uiVerticalNext(UI_PAGE_TREND, 0, -1));
 }
 
 // ---- http_request (the request head parser both transports rely on) --------
@@ -1912,6 +1928,192 @@ void test_trend_store_line(void) {
   TEST_ASSERT_FALSE(trendStoreParseLine("1791436863,1,101", out));       // pct > 100
 }
 
+// ---- on-device Settings page input ----------------------------------------
+
+void test_settings_page_rows_and_steps(void) {
+  TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_NONE, settingsRowAt(SETTINGS_ROW_Y0 - 1));
+  TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_BRIGHTNESS, settingsRowAt(SETTINGS_ROW_Y0));
+  TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_CHIME, settingsRowAt(SETTINGS_ROW_Y0 + SETTINGS_ROW_H));
+  TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_VOLUME, settingsRowAt(SETTINGS_ROW_Y0 + 2 * SETTINGS_ROW_H));
+  TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_EDGES, settingsRowAt(SETTINGS_ROW_Y0 + 3 * SETTINGS_ROW_H));
+  TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_NONE,
+                        settingsRowAt(SETTINGS_ROW_Y0 + SETTINGS_ROW_H * SETTINGS_ROW_COUNT));
+
+  TEST_ASSERT_EQUAL_INT(1, settingsStep(1, -1, 1, 4));
+  TEST_ASSERT_EQUAL_INT(4, settingsStep(4, +1, 1, 4));
+  TEST_ASSERT_EQUAL_INT(4, settingsStep(3, +1, 1, 4));
+  TEST_ASSERT_EQUAL_INT(0, settingsStep(0, -1, 0, 5));
+  TEST_ASSERT_EQUAL_INT(5, settingsStep(5, +1, 0, 5));
+  TEST_ASSERT_TRUE(settingsToggle(false));
+  TEST_ASSERT_FALSE(settingsToggle(true));
+}
+
+// ---- seven-day usage history ----------------------------------------------
+
+static const UsageDay* usageDayAt(const UsageWeek& week, uint32_t dayIndex) {
+  for (int i = 0; i < USAGE_DAY_COUNT; i++)
+    if (week.days[i].dayIndex == dayIndex) return &week.days[i];
+  return nullptr;
+}
+
+void test_usage_day_local_index(void) {
+  // 2026-11-27 16:00 UTC is midnight on the 28th in UTC+8.
+  uint32_t epoch = civilToEpoch(2026, 11, 27, 16, 0, 0);
+  TEST_ASSERT_EQUAL_UINT32(usageLocalDayIndex(epoch, 480),
+                           usageLocalDayIndex(epoch, 0) + 1);
+  TEST_ASSERT_EQUAL_INT(6, usageWeekdayFromDayIndex(usageLocalDayIndex(epoch, 480)));
+}
+
+void test_usage_day_baseline_and_delta(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 100, 0, 100000000ULL));
+  const UsageDay* baseline = usageDayAt(usageDayWeek(), day);
+  TEST_ASSERT_NOT_NULL(baseline);
+  TEST_ASSERT_FALSE(baseline->observed);
+  TEST_ASSERT_TRUE(baseline->gap);
+
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 160, 0, 125000000ULL));
+  const UsageDay* d = usageDayAt(usageDayWeek(), day);
+  TEST_ASSERT_NOT_NULL(d);
+  TEST_ASSERT_EQUAL_UINT64(25000000ULL, d->usedMicroCents);
+  TEST_ASSERT_EQUAL_UINT16(2, d->samples);
+  TEST_ASSERT_TRUE(d->observed);
+  TEST_ASSERT_TRUE(d->gap); // pre-baseline portion remains unknown
+}
+
+void test_usage_day_weekly_reset(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 100, 0, 900000000ULL));
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 160, 0, 120000000ULL));
+  const UsageDay* d = usageDayAt(usageDayWeek(), day);
+  TEST_ASSERT_NOT_NULL(d);
+  TEST_ASSERT_EQUAL_UINT64(120000000ULL, d->usedMicroCents);
+  TEST_ASSERT_TRUE(d->gap); // the old week's final interval is not observable
+}
+
+void test_usage_day_midnight_gap(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 23 * 3600 + 50 * 60, 0, 1000));
+  TEST_ASSERT_TRUE(usageDayPush((day + 1) * 86400u + 10 * 60, 0, 1010));
+  const UsageDay* before = usageDayAt(usageDayWeek(), day);
+  const UsageDay* after = usageDayAt(usageDayWeek(), day + 1);
+  TEST_ASSERT_NOT_NULL(before);
+  TEST_ASSERT_NOT_NULL(after);
+  TEST_ASSERT_TRUE(before->gap);
+  TEST_ASSERT_TRUE(after->gap);
+  TEST_ASSERT_EQUAL_UINT64(10, after->usedMicroCents);
+}
+
+void test_usage_day_regular_midnight_is_partial(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 23 * 3600 + 58 * 60, 0, 1000));
+  TEST_ASSERT_TRUE(usageDayPush((day + 1) * 86400u + 60, 0, 1010));
+  TEST_ASSERT_TRUE(usageDayAt(usageDayWeek(), day)->gap);
+  TEST_ASSERT_TRUE(usageDayAt(usageDayWeek(), day + 1)->gap);
+}
+
+void test_usage_day_clock_advance_without_poll(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 100, 0, 1000));
+  TEST_ASSERT_TRUE(usageDayAdvance((day + 1) * 86400u + 60, 0));
+  TEST_ASSERT_EQUAL_UINT32(day + 1, usageDayWeek().today);
+  TEST_ASSERT_TRUE(usageDayAt(usageDayWeek(), day)->gap);
+  const UsageDay* today = usageDayAt(usageDayWeek(), day + 1);
+  TEST_ASSERT_NOT_NULL(today);
+  TEST_ASSERT_EQUAL_UINT16(0, today->samples);
+  TEST_ASSERT_FALSE(today->observed);
+  TEST_ASSERT_TRUE(today->gap);
+  TEST_ASSERT_FALSE(usageDayAdvance((day + 1) * 86400u + 120, 0));
+}
+
+void test_usage_day_missing_day_and_prune(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 100, 0, 1000));
+  TEST_ASSERT_TRUE(usageDayPush((day + 2) * 86400u + 100, 0, 1300));
+  const UsageDay* missing = usageDayAt(usageDayWeek(), day + 1);
+  TEST_ASSERT_NOT_NULL(missing);
+  TEST_ASSERT_EQUAL_UINT16(0, missing->samples);
+  TEST_ASSERT_EQUAL_UINT64(0, missing->usedMicroCents);
+
+  TEST_ASSERT_TRUE(usageDayPush((day + 8) * 86400u + 100, 0, 1400));
+  TEST_ASSERT_NULL(usageDayAt(usageDayWeek(), day));
+  const UsageDay* oldest = usageDayAt(usageDayWeek(), day + 2);
+  TEST_ASSERT_NOT_NULL(oldest); // exactly six days ago is still in the window
+  TEST_ASSERT_EQUAL_UINT64(300, oldest->usedMicroCents);
+  TEST_ASSERT_NOT_NULL(usageDayAt(usageDayWeek(), day + 8));
+}
+
+void test_usage_day_restore_rebases_window(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 100, 0, 1000));
+  TEST_ASSERT_TRUE(usageDayPush((day + 1) * 86400u + 100, 0, 1250));
+  UsageDaySnapshot saved = usageDaySnapshot();
+
+  usageDayReset();
+  usageDayRestore(saved, day + 2);
+  const UsageDay* d0 = usageDayAt(usageDayWeek(), day);
+  const UsageDay* d1 = usageDayAt(usageDayWeek(), day + 1);
+  const UsageDay* d2 = usageDayAt(usageDayWeek(), day + 2);
+  TEST_ASSERT_NOT_NULL(d0);
+  TEST_ASSERT_NOT_NULL(d1);
+  TEST_ASSERT_NOT_NULL(d2);
+  TEST_ASSERT_EQUAL_UINT64(0, d0->usedMicroCents); // first sample is only a baseline
+  TEST_ASSERT_EQUAL_UINT64(250, d1->usedMicroCents);
+  TEST_ASSERT_EQUAL_UINT16(0, d2->samples);
+  TEST_ASSERT_TRUE(usageDaySnapshot().hasLast);
+}
+
+void test_usage_day_out_of_order(void) {
+  usageDayReset();
+  const uint32_t day = 100;
+  TEST_ASSERT_TRUE(usageDayPush(day * 86400u + 200, 0, 1000));
+  TEST_ASSERT_FALSE(usageDayPush(day * 86400u + 100, 0, 900));
+  const UsageDay* d = usageDayAt(usageDayWeek(), day);
+  TEST_ASSERT_NOT_NULL(d);
+  TEST_ASSERT_EQUAL_UINT64(0, d->usedMicroCents);
+  TEST_ASSERT_EQUAL_UINT16(1, d->samples);
+}
+
+void test_usage_day_store_lines(void) {
+  UsageDayMeta meta;
+  meta.tzOffsetMin = 480;
+  meta.lastEpoch = 1791436863u;
+  meta.lastWeeklyUsed = 320000000ULL;
+  meta.today = 20700;
+  char line[96];
+  TEST_ASSERT_GREATER_THAN_INT(0, usageDayMetaLine(meta, line, sizeof(line)));
+  UsageDayMeta metaOut;
+  TEST_ASSERT_TRUE(usageDayParseMeta(line, metaOut));
+  TEST_ASSERT_EQUAL_INT(meta.tzOffsetMin, metaOut.tzOffsetMin);
+  TEST_ASSERT_EQUAL_UINT32(meta.lastEpoch, metaOut.lastEpoch);
+  TEST_ASSERT_EQUAL_UINT64(meta.lastWeeklyUsed, metaOut.lastWeeklyUsed);
+  TEST_ASSERT_EQUAL_UINT32(meta.today, metaOut.today);
+  TEST_ASSERT_FALSE(usageDayParseMeta("480,1,2", metaOut));
+  TEST_ASSERT_FALSE(usageDayParseMeta("480,1,2,3junk", metaOut));
+
+  UsageDayRecord record;
+  record.dayIndex = 20700;
+  record.usedMicroCents = 123456789ULL;
+  record.samples = 42;
+  record.flags = USAGE_DAY_FLAG_GAP | USAGE_DAY_FLAG_OBSERVED;
+  TEST_ASSERT_GREATER_THAN_INT(0, usageDayRecordLine(record, line, sizeof(line)));
+  UsageDayRecord recordOut;
+  TEST_ASSERT_TRUE(usageDayParseRecord(line, recordOut));
+  TEST_ASSERT_EQUAL_UINT32(record.dayIndex, recordOut.dayIndex);
+  TEST_ASSERT_EQUAL_UINT64(record.usedMicroCents, recordOut.usedMicroCents);
+  TEST_ASSERT_EQUAL_UINT16(record.samples, recordOut.samples);
+  TEST_ASSERT_EQUAL_UINT8(record.flags, recordOut.flags);
+  TEST_ASSERT_FALSE(usageDayParseRecord("1,2,3", recordOut));
+  TEST_ASSERT_FALSE(usageDayParseRecord("1,2,3,4junk", recordOut));
+}
+
 // ---- charge_anim ----------------------------------------------------------
 // The Clock page's charging shimmer: the band must stay inside the track's
 // straight section, fade out at both ends (that is what hides the wrap), and
@@ -2076,6 +2278,7 @@ int main(int, char**) {
   RUN_TEST(test_usage_parse_micro_cents);
   RUN_TEST(test_ui_model_page_wrap);
   RUN_TEST(test_ui_model_card_wrap);
+  RUN_TEST(test_ui_model_vertical_ranges);
   RUN_TEST(test_http_query_from_head);
   RUN_TEST(test_http_header_value);
   RUN_TEST(test_ble_frame_parse);
@@ -2107,6 +2310,17 @@ int main(int, char**) {
   RUN_TEST(test_forecast_parse_rejects);
   RUN_TEST(test_forecast_path);
   RUN_TEST(test_trend_store_line);
+  RUN_TEST(test_settings_page_rows_and_steps);
+  RUN_TEST(test_usage_day_local_index);
+  RUN_TEST(test_usage_day_baseline_and_delta);
+  RUN_TEST(test_usage_day_weekly_reset);
+  RUN_TEST(test_usage_day_midnight_gap);
+  RUN_TEST(test_usage_day_regular_midnight_is_partial);
+  RUN_TEST(test_usage_day_clock_advance_without_poll);
+  RUN_TEST(test_usage_day_missing_day_and_prune);
+  RUN_TEST(test_usage_day_restore_rebases_window);
+  RUN_TEST(test_usage_day_out_of_order);
+  RUN_TEST(test_usage_day_store_lines);
   RUN_TEST(test_charge_anim_sweep_ends);
   RUN_TEST(test_charge_anim_sweep_stays_in_track);
   RUN_TEST(test_charge_anim_sweep_short_strip_is_off);

@@ -6,7 +6,7 @@ rebuild PNGs — useful for checking layout without looking at the panel:
 
 ```bash
 PLATFORMIO_BUILD_FLAGS='-DFRAME_DUMP' pio run -e esp32-usage-monitor -t upload
-python3 tools/frame_dump.py        # rebuild the streams as PNGs
+python3 tools/frame_dump.py /dev/cu.usbmodem1101 docs/screens --reset-run
 ```
 
 This is how the layout (and the LVGL text pipeline) is verified without looking
@@ -27,5 +27,7 @@ and a 1-of-2 `Needs you` card with a question. They are drawn from `uiFrame()`'s
 modal branch and need live sessions, so the walk seeds the cards itself — the only
 way to check that layout is right without pushing real events at the device.
 
-Frames 0-6 keep their usual meaning — the main pages and weather
-cards, which need real poll data (offline, the walk uses placeholders after 60 s).
+The main walk covers every page (including Settings), the five non-Now weather
+cards, and an extra Trend 7D frame. These need real poll data; offline, the walk
+uses placeholders after 60 s. It emits `FRAME_DONE` after the last canvas so the
+host tool can stop without guessing how many frames the current UI has.

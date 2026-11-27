@@ -214,6 +214,9 @@ The same port carries a second, small protocol: the settings channel. It exists
 because the alternative for every knob below is editing `data/config.json` and
 running `uploadfs`, which **erases the device's rotated OAuth token** (see
 `tools/uploadfs_guard.py`) — far too much ceremony for "make the chimes stop".
+The on-device **Settings page** uses the same validation, `/settings.json` store
+and `applyDeviceSettings()` actor for brightness, chime, volume and edge chimes;
+only the location fields still need this PC protocol.
 
 | Request | Meaning |
 |---|---|

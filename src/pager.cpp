@@ -10,6 +10,7 @@ static const int PAGE_H = HW_H;
 
 static int  s_page = UI_PAGE_WEATHER;
 static int  s_card = UI_WC_NOW;
+static int  s_trendRange = 0;
 
 static bool s_touchActive = false;
 static int  s_tx0 = 0, s_ty0 = 0;
@@ -34,6 +35,7 @@ static int  s_agentSteps = 0;
 void pagerInit() {
   s_page = UI_PAGE_WEATHER;
   s_card = UI_WC_NOW;
+  s_trendRange = 0;
   s_off = 0.0f;
   s_animating = false;
   s_touchActive = false;
@@ -45,6 +47,7 @@ void pagerInit() {
 
 int   pagerPage()      { return s_page; }
 int   pagerCard()      { return s_card; }
+int   pagerTrendRange(){ return s_trendRange; }
 float pagerOffset()    { return s_off; }
 bool  pagerAnimating() { return s_animating; }
 
@@ -56,6 +59,7 @@ void pagerSwallowNextTap() { s_swallowTouch = true; }
 
 void pagerSetPage(int page) { s_page = page; }
 void pagerSetCard(int card) { s_card = card; }
+void pagerSetTrendRange(int range) { s_trendRange = range ? 1 : 0; }
 void pagerCancelAnim() { s_animating = false; s_off = 0.0f; }
 
 static void startAnim(bool vertical, float from, float to, int dir) {
@@ -71,11 +75,15 @@ static void commitAnim() {
   // Endless carousel: the ends wrap rather than clamp, matching pagerStep() and
   // the neighbour ui_compose() draws during the slide.
   if (s_animDir > 0) {
-    if (s_animAxisV) s_card = uiCardNext(s_card);
-    else             s_page = uiPageNext(s_page);
+    if (s_animAxisV) {
+      if (s_page == UI_PAGE_WEATHER) s_card = uiCardNext(s_card);
+      else                          s_trendRange = uiVerticalNext(s_page, s_trendRange, +1);
+    } else s_page = uiPageNext(s_page);
   } else if (s_animDir < 0) {
-    if (s_animAxisV) s_card = uiCardPrev(s_card);
-    else             s_page = uiPagePrev(s_page);
+    if (s_animAxisV) {
+      if (s_page == UI_PAGE_WEATHER) s_card = uiCardPrev(s_card);
+      else                          s_trendRange = uiVerticalNext(s_page, s_trendRange, -1);
+    } else s_page = uiPagePrev(s_page);
   }
   s_off = 0;
   s_animating = false;
@@ -99,6 +107,8 @@ void pagerStep(int dir) {
   if (dir == 0) return;
   if (s_page == UI_PAGE_WEATHER) {
     s_card = (dir > 0) ? uiCardNext(s_card) : uiCardPrev(s_card);
+  } else if (s_page == UI_PAGE_TREND) {
+    s_trendRange = uiVerticalNext(s_page, s_trendRange, dir > 0 ? +1 : -1);
   } else {
     s_page = (dir > 0) ? uiPageNext(s_page) : uiPagePrev(s_page);
   }
@@ -182,6 +192,7 @@ static bool agentUpdate(const HwTouch& tp) {
 bool pagerUpdate() {
   int  pg0   = s_page;
   int  wc0   = s_card;
+  int  tr0   = s_trendRange;
   float off0 = s_off;
   bool anim0 = s_animating;
 
@@ -226,7 +237,7 @@ bool pagerUpdate() {
     // paints the wrapped neighbour into the gap (see clampToPage for the cap).
     if (s_dragAxis == 1) {
       s_off = clampToPage(dx, PAGE_W);
-    } else if (s_dragAxis == 2 && s_page == UI_PAGE_WEATHER) {
+    } else if (s_dragAxis == 2 && uiPageHasVertical(s_page)) {
       s_off = clampToPage(dy, PAGE_H);
     } else {
       s_off = 0;
@@ -237,7 +248,7 @@ bool pagerUpdate() {
     s_touchActive = false;
     bool swallowTap = s_swallowTouch;   // still set → it was a wake tap
     s_swallowTouch = false;
-    bool vertical = (s_dragAxis == 2) && (s_page == UI_PAGE_WEATHER);
+    bool vertical = (s_dragAxis == 2) && uiPageHasVertical(s_page);
     int swipeThresh = 38;
     int dir = 0;
 
@@ -271,6 +282,6 @@ bool pagerUpdate() {
     }
   }
 
-  return (s_page != pg0) || (s_card != wc0) ||
+  return (s_page != pg0) || (s_card != wc0) || (s_trendRange != tr0) ||
          (s_off != off0) || (s_animating != anim0);
 }
