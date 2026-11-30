@@ -152,6 +152,12 @@ uint16_t usageColor(int pct) {
   return COL_GREEN;
 }
 
+uint16_t batteryColor(int pct) {
+  if (pct <= 20) return COL_RED;
+  if (pct <= 40) return COL_YELLOW;
+  return COL_GREEN;
+}
+
 uint16_t aqiColor(int aqi) {
   if (aqi < 0) return COL_MUTED;
   if (aqi <= 50) return COL_GREEN;

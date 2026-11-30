@@ -10,6 +10,11 @@
 - Drag follows the finger and snaps; tap advances the current vertical strip when
   there is one, otherwise the page; Key1 follows the same rule. Dots: bottom row
   = pages, right column = weather card or Trend range.
+- **The title bar shows battery percentage on every ordinary page**, immediately
+  left of the clock. It uses the same colours as the Clock page's detailed battery
+  row (red at ≤20 %, yellow at ≤40 %, green above), and its value is already part
+  of `uiFrameKey()`, so a percentage change repaints the visible page without a new
+  poll. The title and note are clipped before this right-hand battery/clock group.
 - **A tap on the title bar is not a page turn**: it refreshes the visible page's
   data immediately (`forceRefreshVisible()` in `main.cpp`). The bar is where the
   Usage page already reports its data age, so cause and effect sit together, and

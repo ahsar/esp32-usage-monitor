@@ -474,8 +474,7 @@ static void drawChargeSweep(int pct, uint32_t animMs, uint16_t col) {
 static void drawBatteryRow() {
   const bool charging = g_env.charging;
   const bool plugged  = charging || g_env.usbPresent;
-  uint16_t bcol = g_env.batteryPct <= 20 ? COL_RED
-                : g_env.batteryPct <= 40 ? COL_YELLOW : COL_GREEN;
+  uint16_t bcol = batteryColor(g_env.batteryPct);
 
   // 0 = static frame (dimmed panel, or nothing animating): the pill is then
   // drawn at the trough of the breath, which is why the formula below never

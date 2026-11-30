@@ -62,6 +62,33 @@ void textCenter(const lv_font_t* f, uint16_t color, int cxLogical, int baseline,
   lvglDrawText(f, color, cx(cxLogical) - lvglTextWidth(f, s) / 2, cy(baseline), s);
 }
 
+// Fixed-position title-bar text must stay inside its own slot. The longest title
+// is the configured place name (48 bytes); keep an ellipsis when clipping so a
+// truncated city still reads as text rather than as a rendering failure.
+static void textAtClipped(const lv_font_t* f, uint16_t color, int x, int baseline,
+                          const char* s, int maxW) {
+  if (!s || !s[0] || maxW <= 0) return;
+  if (textW(f, s) <= maxW) {
+    textAt(f, color, x, baseline, s);
+    return;
+  }
+
+  char buf[48];
+  size_t n = strlen(s);
+  if (n >= sizeof(buf)) n = sizeof(buf) - 1;
+  memcpy(buf, s, n);
+  buf[n] = '\0';
+
+  const int dotsW = textW(f, "..");
+  if (maxW < dotsW) return;
+  if (n + 2 >= sizeof(buf)) n = sizeof(buf) - 3;
+  while (n > 0 && textW(f, buf) + dotsW > maxW) buf[--n] = '\0';
+  buf[n++] = '.';
+  buf[n++] = '.';
+  buf[n] = '\0';
+  textAt(f, color, x, baseline, buf);
+}
+
 // ---------------------------------------------------------------------------
 // Primitive drawing
 // ---------------------------------------------------------------------------
@@ -93,30 +120,37 @@ void statusBar(const char* title) {
 }
 
 void statusBar2(const char* title, const char* note, uint16_t noteColor) {
-  spr.fillCircle(X(SAFE_L + 3), Y(20), 3, g_env.online ? COL_GREEN : COL_RED);
-  textAt(F_HEAD, COL_TEXT, SAFE_L + 13, 25, title);
-
   char clk[8];
   if (g_env.timeValid) snprintf(clk, sizeof(clk), "%02d:%02d", g_env.hh, g_env.mm);
   else                 snprintf(clk, sizeof(clk), "--:--");
 
-  // The note lives between the title and the clock and is clipped rather than
-  // allowed to run under it — the same "the card owns the clip" rule as the
-  // agent screens, because this one carries a formatted age, not a constant.
+  int pct = g_env.batteryPct;
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  char battery[8];
+  snprintf(battery, sizeof(battery), "%d%%", pct);
+
+  // Reserve the right-hand group first: clock at the edge, battery immediately
+  // to its left. Everything on the left is clipped before this group, so a long
+  // city name or agent note can never collide with either value.
+  const int clockX   = SAFE_R - textW(F_HEAD, clk);
+  const int batteryR = clockX - 7;
+  const int batteryL = batteryR - textW(F_SMALL, battery);
+  const int titleX   = SAFE_L + 13;
+
+  spr.fillCircle(X(SAFE_L + 3), Y(20), 3, g_env.online ? COL_GREEN : COL_RED);
+  textAtClipped(F_HEAD, COL_TEXT, titleX, 25, title, batteryL - 7 - titleX);
+
+  // The note lives between the title and the battery and is clipped rather than
+  // allowed to run under the right-hand group — the same "the card owns the
+  // clip" rule as the agent screens, because this one carries a formatted age,
+  // not a constant.
   if (note && note[0]) {
-    int x = SAFE_L + 13 + textW(F_HEAD, title) + 7;
-    int limit = SAFE_R - textW(F_HEAD, clk) - 6;
-    char buf[24];
-    size_t n = strlen(note);
-    if (n >= sizeof(buf)) n = sizeof(buf) - 1;
-    memcpy(buf, note, n);
-    buf[n] = '\0';
-    if (textW(F_SMALL, buf) > limit - x) {
-      while (n > 0 && textW(F_SMALL, buf) > limit - x) buf[--n] = '\0';
-    }
-    if (x < limit) textAt(F_SMALL, noteColor, x, 24, buf);
+    int x = titleX + textW(F_HEAD, title) + 7;
+    textAtClipped(F_SMALL, noteColor, x, 24, note, batteryL - 6 - x);
   }
 
+  textRight(F_SMALL, batteryColor(pct), batteryR, 24, battery);
   textRight(F_HEAD, COL_DIM, SAFE_R, 25, clk);
 
   spr.drawFastHLine(X(SAFE_L), Y(33), SAFE_W, COL_LINE);

@@ -33,7 +33,7 @@ void roundBar(int x, int y, int w, int h, int pct, uint16_t fill);
 void cardBg();
 void statusBar(const char* title);
 // Title bar with a muted note after the title (the Usage page's data age).
-// Clipped before the clock so it can never run into it.
+// Title and note are clipped before the right-hand battery/clock group.
 void statusBar2(const char* title, const char* note, uint16_t noteColor);
 
 // Animation clock (see uiSetAnimMs). 0 = static frame.
@@ -48,4 +48,5 @@ void drawChargeBolt(int cx, int cy, uint16_t c);
 void drawWindArrow(int x, int y, const char* dir, uint16_t c);
 void drawMoon(int cx, int cy, int r, int illumPct, bool waxing, uint16_t lit);
 uint16_t usageColor(int pct);
+uint16_t batteryColor(int pct);
 uint16_t aqiColor(int aqi);

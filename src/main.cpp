@@ -503,6 +503,8 @@ static uint32_t uiFrameKey(uint32_t now) {
     h = hashMix(h, flags);
     h = hashMix(h, (uint32_t)s_env.hh);
     h = hashMix(h, (uint32_t)s_env.mm);
+    // Every ordinary page's status bar shows the battery percentage, so a change
+    // has to repaint whichever page is visible (not just Clock).
     h = hashMix(h, (uint32_t)s_env.batteryPct);
     // The charging animation is the one thing on the Clock page that moves by
     // itself. Only while it is actually running: awake, charging, and that page
