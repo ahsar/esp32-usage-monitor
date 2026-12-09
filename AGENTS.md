@@ -30,9 +30,18 @@ empty/short disables it); `tools/ota.sh [ip]` reads the secret from
 always take on this board, so the chip is left parked in ROM download mode: the
 USB port still enumerates but is silent, BLE does not advertise, nothing answers,
 and the panel was never initialised. Reset into run mode with
-`tools/serial_capture.py <port> 20 --reset-run` (or the RESET key) and read the
-boot log from there; `--jtag-reset` is the flag that *causes* this state. README
+`tools/serial_capture.py <port> 20 --reset-run` (or, on the 2.16 which has no
+RESET key, hold `PWR` 10 s to cut the rails at the AXP and tap it once) and read
+the boot log from there; `--jtag-reset` is the flag that *causes* this state. README
 has the same note under "Black panel right after a USB upload".
+
+**Hand-flashing: never pass `--flash_mode`/`-freq`/`-size` to `write_flash`.** It
+rewrites each image's header, and `bootloader.bin` is built `DIO` while
+`firmware.bin` is `QIO`, so `--flash_mode qio` patches the *bootloader* to QIO:
+the chip then resets every ~2.5 s with `rst:0x7 (TG0WDT_SYS_RST)`, printing the
+ROM banner and nothing else — which reads exactly like a firmware crash. Let
+esptool `keep` the headers and `verify_flash` afterwards; README's
+"Hand-flashing with `esptool`" has the exact commands.
 
 Custom platform (not the default Espressif one): `platform` URL in
 `platformio.ini`. Lib versions are pinned exactly so CI and local builds resolve

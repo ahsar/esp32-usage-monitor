@@ -275,8 +275,9 @@ always take — the same board quirk that makes "opening the serial port" a no-o
 port still enumerates but prints nothing, BLE is not advertising, and
 `usage-monitor.local` / the last known IP do not answer.
 
-Do **not** reflash. Press the board's RESET key, or reset into run mode from the
-PC:
+Do **not** reflash. Cut the power and let it come back up: the 2.16 has no RESET
+key, so hold `PWR` for 10 s (the AXP's own PWRON power-off, which works even with
+no firmware running) and tap it once — or reset into run mode from the PC:
 
 ```bash
 tools/serial_capture.py /dev/cu.usbmodem1101 20 --reset-run
@@ -287,6 +288,38 @@ the boot log, which is also the quickest way to confirm the firmware is healthy:
 `hwInit OK`, `chime: pattern …`, `diag: ip=…`. `--jtag-reset` is the opposite —
 it parks the chip in download mode on purpose, so it is the one flag *not* to use
 here.
+
+### Hand-flashing with `esptool`: leave the image headers alone
+
+`pio run -t upload` passes no flash parameters because they are already baked into
+each image. If you flash by hand instead (recovery, or a machine without
+PlatformIO), **omit `--flash_mode` / `--flash_freq` / `--flash_size`** and let
+esptool's default `keep` stand. esptool rewrites the 4-byte image header of every
+file it writes, and the two images disagree: `bootloader.bin` is built with
+`spi_mode = DIO` (header byte 2 = `0x02`), `firmware.bin` with `QIO` (`0x00`).
+Forcing `--flash_mode qio` therefore patches the *bootloader's* header to QIO,
+which this board cannot boot from: the ROM starts in `mode:QIO`, the second-stage
+bootloader never finishes loading, and the chip resets every ~2.5 s with
+`rst:0x7 (TG0WDT_SYS_RST)` — printing the ROM banner (`load:0x3fce2820,len:0x1188`)
+and then nothing at all, not even the app's `ESP32 Usage Monitor fw …` line. It
+looks like a firmware crash; it is a flash header.
+
+```bash
+# no --flash_mode/-freq/-size: keep the headers the build produced
+esptool.py --chip esp32s3 -p /dev/cu.usbmodem1101 -b 460800 \
+    write_flash -z \
+    0x0     .pio/build/esp32-usage-monitor/bootloader.bin \
+    0x8000  .pio/build/esp32-usage-monitor/partitions.bin \
+    0xe000  ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+    0x10000 .pio/build/esp32-usage-monitor/firmware.bin
+```
+
+Then `verify_flash` the same four regions — a header clobbered by the write shows
+up as a `digest mismatch` on exactly the image whose `spi_mode` differed. These
+four regions end at `0x239860`, well below LittleFS (`0x610000`), so the rotated
+tokens survive and no `authorize.py` is needed. The flash still ends parked in
+download mode (see above), so press `PWR` for 10 s and tap it once to power-cycle
+into the app.
 
 ### Wireless update (OTA)
 
