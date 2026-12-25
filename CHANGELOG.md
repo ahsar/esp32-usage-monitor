@@ -7,16 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
 ### Added
 
+- **Cyber Aquarium page and prism mirror mode.** A full-color animated Aquarium
+  page with a host-tested simulation engine (`src/aquarium/`), sprite generator
+  (`tools/build_aquarium_sprites.py`), and touch/Key1 interactions driven by
+  time of day, weather, moon phase and agent state. A hardware `MADCTL` prism
+  mirror toggle is available on the Settings page and over the settings channel
+  (`?mirror=0|1`), along with an Antigravity CLI hook (`tools/agy-hook.py`) that
+  bridges agent events to the device status channel.
+- **Battery percentage in the status bar and animated charging row.** Every
+  dashboard status bar now shows the battery percentage alongside the clock,
+  clipping titles and notes cleanly before the right-hand cluster, and the Clock
+  page's charging battery row animates while on USB power.
 - **A seven-day Usage trend.** Trend now switches vertically between the existing
   5H detail and a 7D daily-spend chart. Daily buckets come from weekly-meter
   deltas, survive reboot/OTA in `/usage-day.txt`, and keep offline days explicit
   instead of drawing them as zero spend.
-- **An on-device Settings page.** Brightness, chime, volume and the opt-in
-  session-edge chime can be changed directly on the panel. It shares the PC
-  settings channel's validation and `/settings.json` override store, applies
-  changes immediately and never rewrites `config.json`.
+- **An on-device Settings page.** Brightness, chime, volume, prism mirror and
+  the opt-in session-edge chime can be changed directly on the panel. It shares
+  the PC settings channel's validation and `/settings.json` override store,
+  applies changes immediately and never rewrites `config.json`.
 - **One agent card per OpenCode session.** The panel now shows a stack of cards —
   one breathing ring per live session, each with its own project, state and
   elapsed time — instead of a single aggregate screen that hid the second window.
@@ -35,6 +48,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the session table, not the state machine — and `esp32 done` for eight seconds
   after a completion in the middle of a multi-session day, which used to leave no
   trace at all.
+- **Per-session wake and opt-in session-edge chimes (`chime_edges`).** Every
+  session's own transitions (starting, entering waiting, completing) wake the
+  panel even when another session is already active. An opt-in `chime_edges`
+  setting (off by default, live over `?chime_edges=0|1` and the Settings page)
+  adds chimes for session starts and mid-run completions.
+- **End-to-end status request tracing.** Both the device (`http-in:`) and the
+  host (`~/.cache/esp32-usage-monitor/send.log`) log every status request for
+  debugging bridge delivery.
+- **Release binaries attached by CI.** Pushing a `v*` tag now runs host tests,
+  builds the ESP32-S3 firmware, packages both `app.bin` (OTA / `0x10000`) and
+  a verified merged `factory.bin` (`0x0`, leaving LittleFS untouched) plus
+  `SHA256SUMS.txt`, and attaches them to the GitHub Release.
 
 ### Changed
 
@@ -49,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Boot brightness matches the awake level.** `hwDisplayInit()` and
+  `screenWake()` now share `BRIGHT_LUT[HW_BRIGHT_AWAKE]` so boot brightness and
+  wake brightness cannot drift apart (including on the SH8601 vendor-init path).
 - **Hiding the agent screen no longer loses the completion chime.** Key1 used to
   clear the state machine, and a completion only queues its cue while the machine
   still knows something was running — so a run you dismissed finished in complete
@@ -812,7 +840,9 @@ Initial tracked baseline: three-page UI (Weather / Usage / Clock) on the Wavesha
 ESP32-S3-Touch-AMOLED-2.16, OAuth device flow, WiFi setup UI, dirty-region display
 pushes, and host unit tests for the pure helpers and parsers.
 
-[Unreleased]: https://github.com/ahsar/esp32-usage-monitor/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/ahsar/esp32-usage-monitor/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/ahsar/esp32-usage-monitor/compare/v0.3.0...v0.7.0
+[0.6.0]: https://github.com/ahsar/esp32-usage-monitor/releases/tag/v0.6.0
 [0.5.0]: https://github.com/ahsar/esp32-usage-monitor/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ahsar/esp32-usage-monitor/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ahsar/esp32-usage-monitor/releases/tag/v0.3.0
