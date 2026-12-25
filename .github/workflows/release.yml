@@ -1,15 +1,16 @@
 name: Release
 
-# Publishing a tag publishes a GitHub Release whose notes are the matching
-# `## [X.Y.Z]` section of CHANGELOG.md — so cutting the changelog and pushing the
-# tag is the whole release procedure. Uses the workflow's own GITHUB_TOKEN (the
-# runner image ships `gh`), so no extra secret is needed.
+# Publishing a tag builds the ESP32-S3 firmware and publishes a GitHub Release
+# whose notes come from the matching `## [X.Y.Z]` section of CHANGELOG.md, with
+# flashable binaries attached (app-only for OTA / 0x10000, and a merged factory
+# image for single-file 0x0 USB flashing without touching LittleFS).
+# Uses the workflow's own GITHUB_TOKEN (the runner image ships `gh`).
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write   # create the release
+  contents: write   # create the release and upload assets
 
 jobs:
   release:
@@ -17,7 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create the release from CHANGELOG.md
+      - name: Check release state and extract notes
+        id: prep
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -28,6 +30,7 @@ jobs:
           # Re-running a tag push must not fail the workflow.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "release $tag already exists — nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -43,4 +46,92 @@ jobs:
             exit 1
           fi
 
-          gh release create "$tag" --title "$tag" --notes-file notes.md
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        if: steps.prep.outputs.skip != 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        if: steps.prep.outputs.skip != 'true'
+        run: pip install platformio
+
+      - name: Host unit tests (src/util + src/parse)
+        if: steps.prep.outputs.skip != 'true'
+        run: pio test -e native
+
+      - name: Build firmware
+        if: steps.prep.outputs.skip != 'true'
+        run: pio run -e esp32-usage-monitor
+
+      - name: Package ESP32-S3 binaries
+        if: steps.prep.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          build=".pio/build/esp32-usage-monitor"
+          pkgs="${HOME}/.platformio/packages"
+          esptool="${pkgs}/tool-esptoolpy/esptool.py"
+          boot_app0="${pkgs}/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+
+          mkdir -p dist
+          app_bin="dist/esp32-usage-monitor-${tag}-app.bin"
+          factory_bin="dist/esp32-usage-monitor-${tag}-factory.bin"
+
+          cp "${build}/firmware.bin" "$app_bin"
+
+          # Omit --flash_mode/--flash_freq/--flash_size so esptool keeps each
+          # image's own header intact (bootloader is DIO, firmware is QIO).
+          # LittleFS (0x610000) is deliberately excluded so flashing never
+          # erases existing config.json or rotated /tokens.json.
+          python "$esptool" --chip esp32s3 merge_bin \
+            -o "$factory_bin" \
+            0x0     "${build}/bootloader.bin" \
+            0x8000  "${build}/partitions.bin" \
+            0xe000  "$boot_app0" \
+            0x10000 "${build}/firmware.bin"
+
+          # Verify bootloader (0x0) and app (0x10000) bytes survived verbatim.
+          python - "$factory_bin" "${build}/bootloader.bin" "${build}/firmware.bin" <<'PY'
+          import sys
+          merged = open(sys.argv[1], "rb").read()
+          boot   = open(sys.argv[2], "rb").read()
+          app    = open(sys.argv[3], "rb").read()
+          assert merged[:len(boot)] == boot, "bootloader bytes altered in factory image"
+          assert merged[0x10000:0x10000 + len(app)] == app, "firmware bytes altered in factory image"
+          print(f"verified factory image: {len(merged)} bytes (bootloader hdr={boot[:4].hex()}, app hdr={app[:4].hex()})")
+          PY
+
+          (cd dist && sha256sum *.bin > SHA256SUMS.txt)
+
+          cat >> notes.md <<EOF
+
+          ---
+
+          ### Firmware binaries (Waveshare ESP32-S3-Touch-AMOLED-2.16)
+
+          | File | Use |
+          |---|---|
+          | \`esp32-usage-monitor-${tag}-app.bin\` | OTA update (\`espota.py\`) or USB app-only flash at \`0x10000\` |
+          | \`esp32-usage-monitor-${tag}-factory.bin\` | Full USB flash at \`0x0\` (bootloader + partition table + boot_app0 + app; leaves LittleFS at \`0x610000\` untouched) |
+          | \`SHA256SUMS.txt\` | SHA-256 checksums for the binaries above |
+
+          Flash with \`esptool.py\` **without** passing \`--flash_mode\` / \`--flash_freq\` / \`--flash_size\` (keep image headers as built):
+
+          \`\`\`bash
+          esptool.py --chip esp32s3 -p <PORT> -b 460800 write_flash -z 0x0 esp32-usage-monitor-${tag}-factory.bin
+          \`\`\`
+          EOF
+
+      - name: Create the release
+        if: steps.prep.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          gh release create "$tag" \
+            --title "$tag" \
+            --notes-file notes.md \
+            dist/*

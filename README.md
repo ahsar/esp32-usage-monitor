@@ -1,5 +1,9 @@
 # ESP32-S3 Usage Monitor
 
+[![CI](https://github.com/ahsar/esp32-usage-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/ahsar/esp32-usage-monitor/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ahsar/esp32-usage-monitor)](https://github.com/ahsar/esp32-usage-monitor/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A desk display for [OpenCode](https://opencode.ai) usage on a Waveshare
 ESP32-S3-Touch-AMOLED-2.16: your rolling token spend, a trend view, the weather
 and a clock — and the panel reacts while the agent is working.
@@ -131,7 +135,7 @@ the build today.
 1. Install [PlatformIO](https://platformio.org/) and clone the repository:
 
    ```bash
-   git clone https://github.com/2700zc/esp32-usage-monitor.git
+   git clone https://github.com/ahsar/esp32-usage-monitor.git
    cd esp32-usage-monitor
    ```
 
@@ -320,6 +324,26 @@ four regions end at `0x239860`, well below LittleFS (`0x610000`), so the rotated
 tokens survive and no `authorize.py` is needed. The flash still ends parked in
 download mode (see above), so press `PWR` for 10 s and tap it once to power-cycle
 into the app.
+
+### Pre-built releases
+
+Tagged [GitHub Releases](https://github.com/ahsar/esp32-usage-monitor/releases)
+attach ready-to-flash ESP32-S3 binaries (plus `SHA256SUMS.txt`) so existing
+devices can upgrade or recover without installing PlatformIO:
+
+- **`esp32-usage-monitor-<tag>-app.bin`** — app-only image for OTA (`espota.py`)
+  or USB flashing at `0x10000`.
+- **`esp32-usage-monitor-<tag>-factory.bin`** — merged single-file image
+  (`bootloader` + `partitions` + `boot_app0` + `app`) for USB flashing at `0x0`.
+  LittleFS (`0x610000`) is intentionally excluded so existing `config.json` and
+  rotated `/tokens.json` are preserved; first-time setup still needs
+  `data/config.json` uploaded via `uploadfs`.
+
+```bash
+# single-file USB flash (omit --flash_mode/-freq/-size to keep image headers)
+esptool.py --chip esp32s3 -p /dev/cu.usbmodem1101 -b 460800 \
+    write_flash -z 0x0 esp32-usage-monitor-<tag>-factory.bin
+```
 
 ### Wireless update (OTA)
 
