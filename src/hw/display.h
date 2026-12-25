@@ -128,6 +128,10 @@ void hwDisplayPush();
 // because two separate literals happened to both be 150/255.
 constexpr uint8_t HW_BRIGHT_AWAKE = 2;   // BRIGHT_LUT[2]
 void hwDisplayBrightness(uint8_t lvl_0_4);
+// Hardware display mirror for 45° beam-splitter prism viewing (zero CPU cost:
+// flips MADCTL MX/MY on the panel controller and mirrors touch mapping).
+void hwDisplaySetMirror(bool mirror);
+bool hwDisplayMirrored();
 ScaledCanvas* hwCanvas();
 
 // Shorthand used by the UI translation units to draw on the logical canvas.

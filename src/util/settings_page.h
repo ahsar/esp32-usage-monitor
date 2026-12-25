@@ -10,11 +10,12 @@ enum SettingsRow {
   SETTINGS_ROW_CHIME,
   SETTINGS_ROW_VOLUME,
   SETTINGS_ROW_EDGES,
+  SETTINGS_ROW_PRISM,
   SETTINGS_ROW_COUNT
 };
 
-constexpr int SETTINGS_ROW_Y0 = 42;
-constexpr int SETTINGS_ROW_H = 36;
+constexpr int SETTINGS_ROW_Y0 = 40;
+constexpr int SETTINGS_ROW_H = 30;
 
 inline int settingsRowAt(int y) {
   if (y < SETTINGS_ROW_Y0 || y >= SETTINGS_ROW_Y0 + SETTINGS_ROW_H * SETTINGS_ROW_COUNT)

@@ -13,19 +13,19 @@ namespace {
 
 void numericRow(int row, const char* label, const char* value, uint16_t valueColor) {
   const int y = SETTINGS_ROW_Y0 + row * SETTINGS_ROW_H;
-  spr.fillRoundRect(X(SAFE_L), Y(y), SAFE_W, 30, 6, COL_BTN);
-  textAt(F_BODY, COL_MUTED, SAFE_L + 10, y + 20, "-");
-  textAt(F_BODY, COL_TEXT, SAFE_L + 34, y + 20, label);
-  textRight(F_BODY, valueColor, SAFE_R - 28, y + 20, value);
-  textAt(F_BODY, COL_MUTED, SAFE_R - 14, y + 20, "+");
+  spr.fillRoundRect(X(SAFE_L), Y(y), SAFE_W, 26, 6, COL_BTN);
+  textAt(F_BODY, COL_MUTED, SAFE_L + 10, y + 18, "-");
+  textAt(F_BODY, COL_TEXT, SAFE_L + 34, y + 18, label);
+  textRight(F_BODY, valueColor, SAFE_R - 28, y + 18, value);
+  textAt(F_BODY, COL_MUTED, SAFE_R - 14, y + 18, "+");
 }
 
 void boolRow(int row, const char* label, bool value, bool enabled) {
   const int y = SETTINGS_ROW_Y0 + row * SETTINGS_ROW_H;
-  spr.fillRoundRect(X(SAFE_L), Y(y), SAFE_W, 30, 6, COL_BTN);
-  textAt(F_BODY, enabled ? COL_TEXT : COL_MUTED, SAFE_L + 12, y + 20, label);
+  spr.fillRoundRect(X(SAFE_L), Y(y), SAFE_W, 26, 6, COL_BTN);
+  textAt(F_BODY, enabled ? COL_TEXT : COL_MUTED, SAFE_L + 12, y + 18, label);
   textRight(F_BODY, enabled ? (value ? COL_GREEN : COL_DIM) : COL_MUTED,
-            SAFE_R - 12, y + 20, value ? "on" : "off");
+            SAFE_R - 12, y + 18, value ? "on" : "off");
 }
 
 }  // namespace
@@ -47,6 +47,8 @@ void uiDrawSettings(const SettingsView& s, int ox, int oy) {
   // Edge cues are meaningful only while the main chime is on, but the choice is
   // still retained so turning chimes back on restores it.
   boolRow(SETTINGS_ROW_EDGES, "Edge chime", s.chimeEdges, s.chime);
+
+  boolRow(SETTINGS_ROW_PRISM, "Prism", s.prismMirror, true);
 
   if (s.saveError) {
     textCenter(F_SMALL, COL_RED, HW_W / 2, 200, "SAVE FAILED");

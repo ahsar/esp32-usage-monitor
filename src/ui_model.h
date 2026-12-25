@@ -5,15 +5,16 @@
 // reason about pages and cards without pulling in the whole display stack.
 #include <stdint.h>
 
-// Weather → Usage → Trend → Clock → Settings → Notice → Health. Health sits
-// last on purpose: it is the page you swipe to when something looks wrong.
-// Settings is in the daily rotation; Notice stays next to Health because both
-// are "go and look" pages rather than ambient dashboards.
+// Weather → Usage → Trend → Clock → Aquarium → Settings → Notice → Health.
+// Health sits last on purpose: it is the page you swipe to when something looks
+// wrong. Aquarium sits next to Clock in the daily rotation; Notice stays next
+// to Health because both are "go and look" pages rather than ambient dashboards.
 enum UiPage {
   UI_PAGE_WEATHER = 0,
   UI_PAGE_USAGE,
   UI_PAGE_TREND,
   UI_PAGE_CLOCK,
+  UI_PAGE_AQUARIUM,
   UI_PAGE_SETTINGS,
   UI_PAGE_NOTICE,
   UI_PAGE_HEALTH,

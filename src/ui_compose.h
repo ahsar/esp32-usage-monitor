@@ -4,6 +4,8 @@
 // layer. Kept out of main.cpp so the entrypoint only wires data + input.
 #include "data_types.h"
 
+struct AquariumState;
+
 // Snapshot of everything the UI reads. Pointers stay valid for the duration of
 // a render call; main.cpp owns the underlying storage.
 struct UiData {
@@ -15,6 +17,7 @@ struct UiData {
   const NoticeData*  notice;
   const HealthData*  health;
   const SettingsView* settings;
+  const AquariumState* aquarium;
   bool               hasAir;   // a waqi token is configured
 };
 

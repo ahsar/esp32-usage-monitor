@@ -3,6 +3,8 @@
 #include "data_types.h"
 #include "ui_model.h"
 
+struct AquariumState;
+
 void uiBeginFrame();
 void uiSetEnv(const UiEnv& env);
 
@@ -19,6 +21,11 @@ void uiDrawWeatherCard(int card, const WeatherData& w, const MoonData& m,
                        const AirData& a, const ForecastData& f, bool hasAirToken,
                        int ox, int oy);
 void uiDrawClock(int ox, int oy);
+
+// Full-color bioluminescent Cyber Aquarium page, rendered directly onto the
+// PSRAM framebuffer at 368x448 with spine-wave sprite deformation and 3-layer
+// stereoscopic depth for the 40mm beam-splitter prism.
+void uiDrawAquarium(const AquariumState& a, int ox, int oy);
 
 // On-device controls for the four runtime-safe settings. Values are effective
 // values (config + overrides), not raw override fields.

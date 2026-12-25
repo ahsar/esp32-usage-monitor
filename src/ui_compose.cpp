@@ -12,6 +12,9 @@ static void drawPage(int page, int card, int trendRange, int ox, int oy, const U
     case UI_PAGE_USAGE:  uiDrawUsage(*d.usage, ox, oy); break;
     case UI_PAGE_TREND:  uiDrawTrend(*d.usage, trendRange, ox, oy); break;
     case UI_PAGE_CLOCK:  uiDrawClock(ox, oy); break;
+    case UI_PAGE_AQUARIUM:
+      if (d.aquarium) uiDrawAquarium(*d.aquarium, ox, oy);
+      break;
     case UI_PAGE_SETTINGS: uiDrawSettings(*d.settings, ox, oy); break;
     case UI_PAGE_NOTICE: uiDrawNotice(*d.notice, ox, oy); break;
     case UI_PAGE_HEALTH:  uiDrawHealth(*d.health, ox, oy); break;

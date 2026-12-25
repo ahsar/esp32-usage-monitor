@@ -55,6 +55,9 @@ struct AppConfig {
   // the fallback for when the PC cannot reach the device over the LAN. Costs
   // advertising plus the stack's RAM, so it is a toggle rather than a given.
   bool ble_status;
+  // Hardware MADCTL mirror for 45° beam-splitter prism viewing. Settable live
+  // via the Settings page or `?prism_mirror=1` (stored in /settings.json).
+  bool prism_mirror;
 };
 
 // `ble_status` builds in on by default, but can be turned off for a whole build
@@ -90,6 +93,7 @@ inline void configDefaults(AppConfig& cfg) {  memset(&cfg, 0, sizeof(cfg));
   cfg.chime_edges       = false;
   cfg.chime_volume      = DEFAULT_CHIME_VOLUME;
   cfg.ble_status        = (bool)DEFAULT_BLE_STATUS;
+  cfg.prism_mirror      = false;
 }
 
 // Copy an optional string field, keeping whatever configDefaults() wrote when
@@ -185,5 +189,6 @@ inline bool loadConfig(AppConfig& cfg) {
   cfg.chime_edges       = doc["chime_edges"]       | cfg.chime_edges;
   cfg.chime_volume      = doc["chime_volume"]      | cfg.chime_volume;
   cfg.ble_status        = doc["ble_status"]        | cfg.ble_status;
+  cfg.prism_mirror      = doc["prism_mirror"]      | cfg.prism_mirror;
   return true;
 }

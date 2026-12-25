@@ -54,6 +54,7 @@ struct SettingsView {
   bool chime;
   int  volume;
   bool chimeEdges;
+  bool prismMirror;
   bool saveError;
 };
 

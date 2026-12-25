@@ -30,8 +30,8 @@ usage: tools/status-settings.sh [key=value ...]
   key=value ...    set them; an empty value clears one
 
   keys: chime=0|1            chime_edges=0|1       volume=0..5
-        brightness=1..4      place=CITY            lat=LAT lon=LON
-        tz_offset_min=MIN    waqi_station=@ID
+        brightness=1..4      prism_mirror=0|1      place=CITY
+        lat=LAT lon=LON      tz_offset_min=MIN     waqi_station=@ID
         air_label=LABEL
 EOF
   exit 2

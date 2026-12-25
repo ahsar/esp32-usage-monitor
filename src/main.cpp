@@ -26,6 +26,8 @@
 #include "util/usage_alert.h"
 #include "util/charge_anim.h"
 #include "util/settings_page.h"
+#include "util/value_util.h"
+#include "aquarium/aquarium_sim.h"
 #include "hw/hw.h"
 #include "hw/net.h"
 #include "voice/i2s_audio.h"
@@ -59,6 +61,9 @@ static AppConfig s_cfg;
 static DeviceSettings s_deviceSettings;
 static SettingsView s_settingsView;
 static uint32_t s_settingsSaveErrorUntil = 0;
+static AquariumState s_aquarium;
+static uint32_t s_aquariumLastMs = 0;
+static uint32_t s_aquariumAgentDoneCount = 0;
 // config.json as loaded, before /settings.json is overlaid. Every settings change
 // re-derives s_cfg from this, so clearing an override restores the configured
 // value instead of leaving the override behind.
@@ -156,6 +161,10 @@ static const uint32_t AGENT_ENDED_MS = 8000;
 // screens' 60 ms cadence would spend most of the loop inside the QSPI blit.
 // Slow it to 120 if the panel feels sluggish to the touch while on USB.
 static const uint32_t CHARGE_ANIM_MS = 80;
+// Cyber Aquarium refresh pacing: ~30 FPS while awake, ~12 FPS while dimmed to
+// keep panel/SoC thermals low when nobody is actively interacting.
+static const uint32_t AQUARIUM_FRAME_MS      = 33;
+static const uint32_t AQUARIUM_IDLE_FRAME_MS = 83;
 
 // ---- fetch scheduling safety nets ------------------------------------------
 // A worker that stops making progress must never stop *every* poller again
@@ -363,6 +372,7 @@ static void refreshEnv(uint32_t now) {
     s_settingsView.chime = s_chimeEnabled;
     s_settingsView.volume = s_cfg.chime_volume;
     s_settingsView.chimeEdges = s_cfg.chime_edges;
+    s_settingsView.prismMirror = s_cfg.prism_mirror;
     s_settingsView.saveError = (int32_t)(now - s_settingsSaveErrorUntil) < 0;
 
     uiSetEnv(s_env);
@@ -394,6 +404,10 @@ static bool applyDeviceSettings(const DeviceSettings& st, uint16_t changed) {
         // Leave the panel dimmed if it is dimmed; the wake path pushes the new
         // level, so a settings write cannot un-dim someone's quiet room.
         if (!s_screenDim) hwDisplayBrightness((uint8_t)s_brightLevel);
+    }
+
+    if (changed & SET_PRISM_MIRROR) {
+        hwDisplaySetMirror(s_cfg.prism_mirror);
     }
 
     const uint16_t LOCATION = SET_PLACE | SET_COORDS | SET_TZ | SET_STATION | SET_AIR_LABEL;
@@ -447,6 +461,10 @@ static void applySettingsRow(int row, int dir) {
             key = "chime_edges";
             value = s_cfg.chime_edges ? 0 : 1;
             break;
+        case SETTINGS_ROW_PRISM:
+            key = "prism_mirror";
+            value = s_cfg.prism_mirror ? 0 : 1;
+            break;
         default:
             return;
     }
@@ -472,6 +490,7 @@ static UiData currentUiData() {
     d.notice   = &s_notice;
     d.health   = &s_health;
     d.settings = &s_settingsView;
+    d.aquarium = &s_aquarium;
     d.hasAir   = s_cfg.waqi_token[0] != 0;
     return d;
 }
@@ -563,6 +582,7 @@ static uint32_t uiFrameKey(uint32_t now) {
         h = hashMix(h, s_settingsView.chime ? 1u : 0u);
         h = hashMix(h, (uint32_t)s_settingsView.volume);
         h = hashMix(h, s_settingsView.chimeEdges ? 1u : 0u);
+        h = hashMix(h, s_settingsView.prismMirror ? 1u : 0u);
         h = hashMix(h, s_settingsView.saveError ? 1u : 0u);
     }
     // The agent chip moves on its own: a session starting or ending changes the
@@ -598,6 +618,7 @@ static void forceRefreshVisible(uint32_t now) {
             pollerForce(FETCH_WEATHER, now);
             pollerForce(FETCH_FORECAST, now);
             break;
+        case UI_PAGE_AQUARIUM:
         case UI_PAGE_NOTICE:
         case UI_PAGE_SETTINGS:
             return;                     // pushed/configured locally, nothing to fetch
@@ -748,10 +769,41 @@ static void uiFrame(uint32_t now) {
     // machine from also advancing the page on release. Not while the WiFi setup
     // screen owns the panel: its keyboard has buttons up there. Not while an
     // agent card is up either: those screens have no title bar, and a tap there
-    // means "next card".
-    if (!wakeOnly && !s_wifi.open && !modal && tp.justPressed && tp.y < 33) {
+    // means "next card". Not on the Aquarium page (borderless full-screen tank).
+    if (!wakeOnly && !s_wifi.open && !modal && pagerPage() != UI_PAGE_AQUARIUM &&
+        tp.justPressed && tp.y < 33) {
         pagerSwallowNextTap();
         forceRefreshVisible(now);
+    }
+
+    // On the Aquarium page, a clean tap ripples the water and startles nearby
+    // fish (puffing the pufferfish!), while swipes still navigate pages.
+    static bool     s_aquaPress = false;
+    static int      s_aquaPressX = 0, s_aquaPressY = 0;
+    static uint32_t s_aquaPressMs = 0;
+    const bool onAquarium = !wakeOnly && !s_wifi.open && !modal &&
+                            pagerPage() == UI_PAGE_AQUARIUM;
+    if (onAquarium && tp.justPressed) {
+        s_aquaPress = true;
+        s_aquaPressX = tp.x; s_aquaPressY = tp.y;
+        s_aquaPressMs = now;
+        pagerSwallowNextTap();
+    } else if (tp.justPressed) {
+        s_aquaPress = false;
+    }
+    if (s_aquaPress && tp.down &&
+        (abs(tp.x - s_aquaPressX) >= 8 || abs(tp.y - s_aquaPressY) >= 8)) {
+        s_aquaPress = false;  // drag -> page swipe
+    }
+    if (s_aquaPress && tp.justReleased) {
+        bool tap = abs(tp.x - s_aquaPressX) < 8 &&
+                   abs(tp.y - s_aquaPressY) < 8 && now - s_aquaPressMs < 350;
+        int tx = s_aquaPressX, ty = s_aquaPressY;
+        s_aquaPress = false;
+        if (tap) {
+            aquariumTap(s_aquarium, (float)(tx * UI_SCALE), (float)(ty * UI_SCALE));
+            s_forceRender = true;
+        }
     }
 
     // Settings rows own taps, but a setting is applied only after release is
@@ -837,6 +889,11 @@ static void uiFrame(uint32_t now) {
             s_agentForceSince = statusChannelStateSince();
             s_agentPick[0]    = '\0';   // open at the owner, the card it always showed
             modal = true;
+        } else if (pagerPage() == UI_PAGE_AQUARIUM) {
+            // Short-press Key1 on the Aquarium page drops glowing fish food
+            // (left/right side keys still navigate pages with the prism on).
+            aquariumDropFood(s_aquarium, 5, /*golden=*/false);
+            s_forceRender = true;
         } else {
             pagerAdvance();
             s_forceRender = true;
@@ -892,7 +949,44 @@ static void uiFrame(uint32_t now) {
         // The animation canvas never participates in the frame key, so force a
         // re-render of the normal page as soon as the cards go away.
         s_frameKeyValid = false;
+    } else if (pagerPage() == UI_PAGE_AQUARIUM) {
+        // Real-time Cyber Aquarium: ~30 FPS awake, ~12 FPS dimmed. Only runs
+        // while the Aquarium page is visible so other pages keep zero-render idle.
+        const uint32_t period = s_screenDim ? AQUARIUM_IDLE_FRAME_MS : AQUARIUM_FRAME_MS;
+        if (s_forceRender || !s_frameKeyValid || pagerAnimating() ||
+            (now - s_lastPush) >= period) {
+            uint32_t dtMs = s_aquariumLastMs ? (now - s_aquariumLastMs) : period;
+            s_aquariumLastMs = now;
+
+            AquariumEnv aenv;
+            aenv.timeValid      = s_env.timeValid;
+            aenv.hour           = s_env.hh;
+            aenv.minute         = s_env.mm;
+            aenv.moonValid      = s_moon.valid;
+            aenv.moonIllumPct   = s_moon.illumPct;
+            if (s_weather.valid) {
+                int wk = kindFromText(s_weather.condition);
+                aenv.raining = (wk == 5 || wk == 6 || wk == 8 || s_weather.precipTenths > 0);
+            }
+            aenv.agentRunning   = agents > 0 && !waiting;
+            aenv.agentWaiting   = waiting || statusChannelAgentWaitingCount() > 0;
+            aenv.agentDoneCount = s_aquariumAgentDoneCount;
+
+            aquariumStep(s_aquarium, dtMs, aenv);
+
+            uint32_t t0 = millis();
+            uiSetAnimMs(0u);
+            diagMark(DIAG_UI_RENDER, 0xFFFFFFFDu);
+            uiRender(currentUiData());
+            diagMark(DIAG_UI_PUSH, 0xFFFFFFFDu);
+            hwDisplayPush();
+            diagPushMs(millis() - t0);
+            s_frameKeyValid = false;
+            s_forceRender   = false;
+            s_lastPush      = now;
+        }
     } else {
+        s_aquariumLastMs = 0;
         // Re-render only when something visible actually changed: a static
         // minute costs zero renders and zero panel traffic.
         uint32_t key = uiFrameKey(now);
@@ -1098,6 +1192,8 @@ void setup() {
         s_brightLevel = st.brightness;
         hwDisplayBrightness((uint8_t)s_brightLevel);   // same level hwDisplayInit() booted at
     }
+    hwDisplaySetMirror(s_cfg.prism_mirror);
+    aquariumInit(s_aquarium);
     // Location and timezone come from config, so they have to land before the
     // fetch task starts (the request paths) and before the RTC seeds the system
     // clock (the UTC offset the RTC's wall time is interpreted with).
@@ -1271,9 +1367,13 @@ void loop() {
 
     uint32_t now = millis();
 
-    // One-shot completion chimes from the status server. This only *arms* the
-    // cue: the PCM streams on the chime task (voice/chime.cpp) because pushing
-    // one chunk per loop() iteration cannot keep the I2S DMA fed.
+    // One-shot completion events from the status server. Always consumed so
+    // the Cyber Aquarium can celebrate agent completions with golden food even
+    // when chimes are muted; chime playback itself streams on the chime task.
+    const StatusEvent ev = statusChannelTakeEvent();
+    if (ev == STATUS_EV_DONE || ev == STATUS_EV_SESSION_DONE) {
+        s_aquariumAgentDoneCount++;
+    }
     if (s_chimeEnabled) {
         if (s_authCue) { s_authCue = false; chimePlay(CHIME_FAILED); }
         // Spend thresholds reuse the attention cues deliberately: 80% is "look at
@@ -1288,7 +1388,6 @@ void loop() {
         // starts is a panel you end up muting. The aggregate's done/failed and the
         // needs-you taps stay unconditional: those are what the device is for.
         const bool edges = s_cfg.chime_edges;
-        const StatusEvent ev = statusChannelTakeEvent();
         // One line per cue: "no sound" has two very different causes (the event
         // never queued, or the pattern being inaudible) and the console is the
         // only place that can tell them apart — `i2s_audio: PA on` right after
@@ -1314,7 +1413,6 @@ void loop() {
         s_authCue = false;
         s_usageCueWarn = false;
         s_usageCueFull = false;
-        statusChannelTakeEvent();   // drop it rather than fire it late
     }
 
     refreshEnv(now);
@@ -1442,7 +1540,11 @@ void loop() {
     uiFrame(now);
 
     s_swallowKey = false;
-    delay(16);
+    // Shorter yield while the Aquarium page is actively animating at 30 FPS
+    // (the QSPI push already takes ~16-24 ms; 4 ms keeps FreeRTOS/chime smooth).
+    const bool aquaFast = !s_wifi.open && !s_screenDim &&
+                          pagerPage() == UI_PAGE_AQUARIUM;
+    delay(aquaFast ? 4 : 16);
 
     // ---- WiFi credentials from the device channel --------------------------
     // Applied at the very bottom of the iteration on purpose: the transports at

@@ -62,6 +62,11 @@
 // row/column swap (MV bit). Setting this to non-zero writes 0x36 directly
 // after canvas->begin(). 0x60 = MV+MX (90° CW); 0xA0 = MV+MY (90° CCW); 0 = no override.
 #define BOARD_CO5300_MADCTL        0xA0   // MV+MY (90° CCW; opposite rotation of 0x60 / MV+MX)
+// Prism stereo mode: vertical flip of the logical screen for a 45° beam-splitter
+// cube sitting flat on the glass. Under MV=1, toggling MX (0x40) mirrors the
+// logical vertical axis (0xA0 ^ 0x40 = 0xE0). Change to 0x20 if your mounting
+// needs a horizontal mirror instead.
+#define BOARD_CO5300_MADCTL_MIRROR 0xE0
 #define BOARD_DISPLAY_LETTERBOX    1   // CO5300 needs one-shot blit; S3 has PSRAM for full frame buf
 #define BOARD_DISPLAY_DEST_W       368   // 184 × 2
 #define BOARD_DISPLAY_DEST_H       448   // 224 × 2

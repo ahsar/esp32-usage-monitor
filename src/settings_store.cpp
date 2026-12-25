@@ -77,6 +77,7 @@ void settingsOverlay(const DeviceSettings& s, AppConfig& cfg) {
   // which applies it live (see applyDeviceSettings()) rather than at boot only.
   if (s.set & SET_CHIME)     cfg.chime = s.chime != 0;
   if (s.set & SET_CHIME_EDGES) cfg.chime_edges = s.chime_edges != 0;
+  if (s.set & SET_PRISM_MIRROR) cfg.prism_mirror = s.prism_mirror != 0;
   if (s.set & SET_VOLUME)    cfg.chime_volume = (uint8_t)s.volume;
   if (s.set & SET_PLACE)     strlcpy(cfg.place, s.place, sizeof(cfg.place));
   if (s.set & SET_COORDS)    { cfg.lat = s.lat; cfg.lon = s.lon; }

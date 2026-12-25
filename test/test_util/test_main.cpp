@@ -302,6 +302,38 @@ void test_settings_query_chime_edges(void) {
   TEST_ASSERT_EQUAL_HEX16(SET_NONE, s.set);
 }
 
+void test_settings_query_prism_mirror(void) {
+  DeviceSettings s;
+  uint16_t changed = SET_NONE;
+
+  TEST_ASSERT_TRUE(settingsQuery("prism_mirror=1", s, changed));
+  TEST_ASSERT_EQUAL_HEX16(SET_PRISM_MIRROR, changed);
+  TEST_ASSERT_EQUAL_INT(1, s.prism_mirror);
+  TEST_ASSERT_TRUE((s.set & SET_PRISM_MIRROR) != 0);
+
+  // Round-trip through JSON persistence and human-readable describe.
+  char json[256];
+  TEST_ASSERT_TRUE(settingsToJson(s, json, sizeof(json)));
+  DeviceSettings loaded;
+  uint16_t loadedChanged = SET_NONE;
+  TEST_ASSERT_TRUE(settingsFromJson(json, loaded, loadedChanged));
+  TEST_ASSERT_EQUAL_HEX16(SET_PRISM_MIRROR, loadedChanged);
+  TEST_ASSERT_EQUAL_INT(1, loaded.prism_mirror);
+
+  char desc[256];
+  settingsDescribe(loaded, desc, sizeof(desc));
+  TEST_ASSERT_NOT_NULL(strstr(desc, "prism_mirror"));
+  TEST_ASSERT_NOT_NULL(strstr(desc, "on"));
+
+  char err[96];
+  TEST_ASSERT_FALSE(settingsQuery("prism_mirror=maybe", s, changed, err, sizeof(err)));
+
+  // Empty value clears the override back to config.json.
+  TEST_ASSERT_TRUE(settingsFromQuery("prism_mirror=", s, changed, nullptr, 0));
+  TEST_ASSERT_EQUAL_HEX16(SET_PRISM_MIRROR, changed);
+  TEST_ASSERT_EQUAL_HEX16(SET_NONE, s.set);
+}
+
 void test_settings_query_location_group(void) {
   DeviceSettings s;
   uint16_t changed = SET_NONE;
@@ -1936,6 +1968,7 @@ void test_settings_page_rows_and_steps(void) {
   TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_CHIME, settingsRowAt(SETTINGS_ROW_Y0 + SETTINGS_ROW_H));
   TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_VOLUME, settingsRowAt(SETTINGS_ROW_Y0 + 2 * SETTINGS_ROW_H));
   TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_EDGES, settingsRowAt(SETTINGS_ROW_Y0 + 3 * SETTINGS_ROW_H));
+  TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_PRISM, settingsRowAt(SETTINGS_ROW_Y0 + 4 * SETTINGS_ROW_H));
   TEST_ASSERT_EQUAL_INT(SETTINGS_ROW_NONE,
                         settingsRowAt(SETTINGS_ROW_Y0 + SETTINGS_ROW_H * SETTINGS_ROW_COUNT));
 
@@ -2212,6 +2245,7 @@ int main(int, char**) {
   RUN_TEST(test_settings_query_multi_and_encoding);
   RUN_TEST(test_settings_query_volume);
   RUN_TEST(test_settings_query_chime_edges);
+  RUN_TEST(test_settings_query_prism_mirror);
   RUN_TEST(test_settings_query_location_group);
   RUN_TEST(test_settings_query_empty_value_clears);
   RUN_TEST(test_settings_query_rejects_unknown_key);

@@ -28,6 +28,7 @@ enum SettingsField : uint16_t {
   SET_AIR_LABEL  = 1u << 6,
   SET_VOLUME     = 1u << 7,
   SET_CHIME_EDGES = 1u << 8,
+  SET_PRISM_MIRROR = 1u << 9,
 };
 
 // Field limits. Brightness is 1..4: 0 is the idle-dim level (BRIGHT_LUT[0]), so
@@ -53,6 +54,7 @@ struct DeviceSettings {
   uint16_t set = SET_NONE;     // which fields below are overridden
   int   chime = 0;             // 0/1
   int   chime_edges = 0;       // 0/1: ring on every session edge too
+  int   prism_mirror = 0;      // 0/1: hardware MADCTL mirror for beam-splitter prism
   int   brightness = 0;        // BRIGHT_LUT index, 1..4
   int   volume = 0;            // chime loudness index, 0..5
   char  place[SETTINGS_PLACE_CAP] = {0};
@@ -193,6 +195,14 @@ inline bool settingsFromQuery(const char* query, DeviceSettings& s, uint16_t& ch
         next.chime_edges = b; next.set |= SET_CHIME_EDGES;
       }
       touched |= SET_CHIME_EDGES;
+    } else if (!strcmp(key, "prism_mirror")) {
+      if (!v[0]) { next.set &= (uint16_t)~SET_PRISM_MIRROR; next.prism_mirror = 0; }
+      else {
+        int b = settingsParseBool(v);
+        if (b < 0) return fail("prism_mirror must be 0/1 (or true/false)");
+        next.prism_mirror = b; next.set |= SET_PRISM_MIRROR;
+      }
+      touched |= SET_PRISM_MIRROR;
     } else if (!strcmp(key, "brightness")) {
       if (!v[0]) { next.set &= (uint16_t)~SET_BRIGHTNESS; next.brightness = 0; }
       else {
@@ -280,6 +290,7 @@ inline bool settingsToJson(const DeviceSettings& s, char* out, size_t cap) {
   JsonObject o = doc.to<JsonObject>();   // without this an empty set serializes as "null"
   if (s.set & SET_CHIME)      o["chime"]          = s.chime;
   if (s.set & SET_CHIME_EDGES) o["chime_edges"]   = s.chime_edges;
+  if (s.set & SET_PRISM_MIRROR) o["prism_mirror"] = s.prism_mirror;
   if (s.set & SET_BRIGHTNESS) o["brightness"]     = s.brightness;
   if (s.set & SET_VOLUME)     o["volume"]         = s.volume;
   if (s.set & SET_PLACE)      o["place"]          = s.place;
@@ -323,6 +334,13 @@ inline bool settingsFromJson(const char* json, DeviceSettings& s, uint16_t& chan
       else if (v.is<const char*>()) b = settingsParseBool(v.as<const char*>());
       if (b < 0) return false;
       next.chime_edges = b; next.set |= SET_CHIME_EDGES; touched |= SET_CHIME_EDGES;
+    } else if (!strcmp(k, "prism_mirror")) {
+      int b = -1;
+      if (v.is<bool>())          b = v.as<bool>() ? 1 : 0;
+      else if (v.is<int>())      b = (v.as<int>() != 0) ? 1 : 0;
+      else if (v.is<const char*>()) b = settingsParseBool(v.as<const char*>());
+      if (b < 0) return false;
+      next.prism_mirror = b; next.set |= SET_PRISM_MIRROR; touched |= SET_PRISM_MIRROR;
     } else if (!strcmp(k, "brightness")) {
       int n = v.as<int>();
       if (!v.is<int>() || !settingsBrightnessOk(n)) return false;
@@ -402,6 +420,10 @@ inline void settingsDescribe(const DeviceSettings& s, char* out, size_t cap) {
   }
   if (s.set & SET_CHIME_EDGES) {
     snprintf(line, sizeof(line), "  chime_edges    = %s\n", s.chime_edges ? "on" : "off");
+    n = settingsAppend(out, cap, n, line);
+  }
+  if (s.set & SET_PRISM_MIRROR) {
+    snprintf(line, sizeof(line), "  prism_mirror   = %s\n", s.prism_mirror ? "on" : "off");
     n = settingsAppend(out, cap, n, line);
   }
   if (s.set & SET_BRIGHTNESS) {

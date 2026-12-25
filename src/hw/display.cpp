@@ -18,6 +18,11 @@ static Arduino_SH8601*   s_gfx    = nullptr;
 #endif
 static Arduino_Canvas*   s_canvas = nullptr;
 static ScaledCanvas*     s_ui     = nullptr;
+static bool              s_mirrored = false;
+
+#ifndef BOARD_CO5300_MADCTL_MIRROR
+#define BOARD_CO5300_MADCTL_MIRROR (BOARD_CO5300_MADCTL ^ 0x40)
+#endif
 
 // Arduino_Canvas always mallocs its framebuffer with aligned_alloc, which on
 // this S3 can land in internal RAM. The supersampled canvas (368×448×2 =
@@ -151,9 +156,23 @@ void hwDisplayMapTouch(int px, int py, int* lx, int* ly) {
 #endif
   if (tx < 0) tx = 0; else if (tx >= BOARD_HW_W) tx = BOARD_HW_W - 1;
   if (ty < 0) ty = 0; else if (ty >= BOARD_HW_H) ty = BOARD_HW_H - 1;
+  if (s_mirrored) ty = (BOARD_HW_H - 1) - ty;
   *lx = tx;
   *ly = ty;
 }
+
+void hwDisplaySetMirror(bool mirror) {
+  s_mirrored = mirror;
+#if BOARD_DISPLAY_CO5300 && (BOARD_CO5300_MADCTL != 0)
+  if (!s_bus) return;
+  const uint8_t madctl = mirror ? BOARD_CO5300_MADCTL_MIRROR : BOARD_CO5300_MADCTL;
+  s_bus->beginWrite();
+  s_bus->writeC8D8(0x36, madctl);
+  s_bus->endWrite();
+#endif
+}
+
+bool hwDisplayMirrored() { return s_mirrored; }
 
 void hwDisplayBrightness(uint8_t lvl) {
   if (lvl > 4) lvl = 4;
